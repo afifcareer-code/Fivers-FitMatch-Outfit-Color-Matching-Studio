@@ -7,6 +7,7 @@ import {
 import type {
   OccasionTheme,
   OutfitArea,
+  OutfitScoreResult,
   OutfitState,
 } from '../types/customizer';
 
@@ -670,10 +671,28 @@ const COLOR_PAIRS: Record<string, Record<string, number>> = {
   },
 };
 
+const CLASH_PAIRS: Record<string, Record<string, number>> = {
+  'royal-blue': { maroon: 54, burgundy: 58, 'forest-green': 56, olive: 60, sage: 66 },
+  maroon: { 'royal-blue': 54, 'forest-green': 56, olive: 60, sage: 65, brown: 68 },
+  burgundy: { 'royal-blue': 58, 'forest-green': 60, olive: 64, tan: 70 },
+  'forest-green': { 'royal-blue': 56, maroon: 56, burgundy: 60 },
+  olive: { 'royal-blue': 60, maroon: 60, burgundy: 64 },
+};
+
 export function getPairScore(c1: string, c2: string): number {
-  if (!c1 || !c2) return 80;
-  if (c1 === c2) return 84;
-  return COLOR_PAIRS[c1]?.[c2] ?? COLOR_PAIRS[c2]?.[c1] ?? 78;
+  if (!c1 || !c2) return 75;
+  if (c1 === c2) return 85;
+  const clash = CLASH_PAIRS[c1]?.[c2] ?? CLASH_PAIRS[c2]?.[c1];
+  if (clash !== undefined) return clash;
+
+  const forward = COLOR_PAIRS[c1]?.[c2];
+  const backward = COLOR_PAIRS[c2]?.[c1];
+  if (forward !== undefined && backward !== undefined) {
+    return Math.round((forward + backward) / 2);
+  }
+  if (forward !== undefined) return forward;
+  if (backward !== undefined) return backward;
+  return 70;
 }
 
 function getMatrixOrPairScore(
@@ -986,15 +1005,25 @@ export function getActiveItemColorOptions(
 
 /**
  * Harmonizes empty or secondary outfit pieces around the currently active piece ("STYLE MY LOOK").
+ * Evaluates multi-piece coherence across already-settled slots and aligns leather accessories with shoes.
  */
 export function styleRemainingOutfit(
   anchorArea: OutfitArea,
   currentOutfit: OutfitState,
   occasion: OccasionTheme,
 ): OutfitState {
-  const occDefaults = OCCASION_MAP[occasion].defaultOutfit;
-  const next: OutfitState = { ...currentOutfit };
+  const occConfig = OCCASION_MAP[occasion];
+  const occDefaults = occConfig.defaultOutfit;
+  const next: OutfitState = {
+    head: { ...currentOutfit.head },
+    top: { ...currentOutfit.top },
+    bottom: { ...currentOutfit.bottom },
+    shoes: { ...currentOutfit.shoes },
+    watch: { ...currentOutfit.watch },
+    bag: { ...currentOutfit.bag },
+  };
 
+  // Fill missing core garments with occasion-appropriate defaults
   const coreAreas: OutfitArea[] = ['top', 'bottom', 'shoes'];
   for (const area of coreAreas) {
     if (ITEM_MAP[next[area].itemId]?.isNoneOption) {
@@ -1002,42 +1031,82 @@ export function styleRemainingOutfit(
     }
   }
 
-  const order: OutfitArea[] = ['bottom', 'top', 'shoes', 'watch', 'bag', 'head'];
+  const settled: OutfitArea[] = [];
+  if (!ITEM_MAP[next[anchorArea].itemId]?.isNoneOption) {
+    settled.push(anchorArea);
+  }
+
+  const order: OutfitArea[] = ['top', 'bottom', 'shoes', 'watch', 'bag', 'head'];
   for (const area of order) {
     if (area === anchorArea) continue;
-    if (ITEM_MAP[next[area].itemId]?.isNoneOption) continue;
-
     const currentItem = ITEM_MAP[next[area].itemId];
-    if (!currentItem) continue;
-
-    const anchorColor = ITEM_MAP[next[anchorArea].itemId]?.isNoneOption
-      ? occDefaults[anchorArea].colorId
-      : next[anchorArea].colorId;
+    if (!currentItem || currentItem.isNoneOption) continue;
 
     let bestColor = currentItem.supportedColors[0];
     let bestScore = -1;
 
     for (const candidateColor of currentItem.supportedColors) {
-      const s = getMatrixOrPairScore(anchorColor, area, candidateColor);
-      if (s > bestScore) {
-        bestScore = s;
+      let scoreSum = 0;
+      let weightSum = 0;
+
+      if (settled.length === 0) {
+        const idx = occConfig.preferredColors.indexOf(candidateColor);
+        scoreSum = idx >= 0 ? 96 - idx * 2 : 80;
+        weightSum = 1;
+      } else {
+        for (const sArea of settled) {
+          const w = sArea === anchorArea ? 1.6 : 1.0;
+          scoreSum += getMatrixOrPairScore(next[sArea].colorId, area, candidateColor) * w;
+          weightSum += w;
+        }
+      }
+
+      let candidateScore = scoreSum / Math.max(1, weightSum);
+
+      if (occConfig.preferredColors.includes(candidateColor)) {
+        candidateScore += 1.5;
+      }
+      // Encourage matching leather watch/bag tones to shoes
+      if (
+        (area === 'watch' || area === 'bag') &&
+        !ITEM_MAP[next.shoes.itemId]?.isNoneOption &&
+        candidateColor === next.shoes.colorId
+      ) {
+        candidateScore += 3.5;
+      }
+      // Avoid identical monotone top+bottom unless classic black/charcoal/navy
+      if (
+        (area === 'bottom' && settled.includes('top') && candidateColor === next.top.colorId) ||
+        (area === 'top' && settled.includes('bottom') && candidateColor === next.bottom.colorId)
+      ) {
+        if (!['black', 'charcoal', 'navy'].includes(candidateColor)) {
+          candidateScore -= 5;
+        }
+      }
+
+      if (candidateScore > bestScore) {
+        bestScore = candidateScore;
         bestColor = candidateColor;
       }
     }
 
     next[area] = { ...next[area], colorId: bestColor };
+    settled.push(area);
   }
 
   return next;
 }
 
+const BROWN_LEATHER_COLORS = new Set(['brown', 'dark-brown', 'tan', 'camel']);
+
 /**
- * Calculates overall outfit score (0-100) and plain-language summary.
+ * Calculates calibrated overall outfit score (0-100), harmony label, plain-language summary,
+ * and actionable occasion formality tip.
  */
 export function calculateOutfitScore(
   outfit: OutfitState,
   occasion: OccasionTheme,
-): { score: number; label: string; summary: string } {
+): OutfitScoreResult {
   const dressedAreas = AREA_PRIORITY_ORDER.filter(
     (area) => !ITEM_MAP[outfit[area].itemId]?.isNoneOption,
   );
@@ -1046,7 +1115,8 @@ export function calculateOutfitScore(
     return {
       score: 0,
       label: 'Ready to style',
-      summary: 'Select a piece or drag clothing onto the model to start building your look.',
+      summary: 'Select a piece or click any body zone on the studio model to begin.',
+      occasionTip: null,
     };
   }
 
@@ -1054,9 +1124,10 @@ export function calculateOutfitScore(
     const onlyArea = dressedAreas[0];
     const colName = COLOR_MAP[outfit[onlyArea].colorId]?.name ?? outfit[onlyArea].colorId;
     return {
-      score: 92,
+      score: 76,
       label: 'Anchor piece set',
-      summary: `${colName} ${AREA_TITLE_SINGULAR[onlyArea].toLowerCase()} set as your anchor. Pick matching categories on the right to complete your look.`,
+      summary: `${colName} ${AREA_TITLE_SINGULAR[onlyArea].toLowerCase()} set as your base. Add matching pieces to raise harmony.`,
+      occasionTip: null,
     };
   }
 
@@ -1071,44 +1142,104 @@ export function calculateOutfitScore(
       const a1 = dressedAreas[i];
       const a2 = dressedAreas[j];
       const weight =
-        (a1 === 'top' && a2 === 'bottom') || (a1 === 'bottom' && a2 === 'shoes') ? 2 : 1;
+        (a1 === 'top' && a2 === 'bottom') || (a1 === 'bottom' && a2 === 'shoes') ? 2.2 : 1.0;
       pairSum += getPairScore(outfit[a1].colorId, outfit[a2].colorId) * weight;
       pairCount += weight;
     }
   }
 
-  let score = Math.round(pairSum / Math.max(1, pairCount));
+  let score = pairSum / Math.max(1, pairCount);
   const occConfig = OCCASION_MAP[occasion];
 
+  // Classic menswear 3-color-family rule: too many competing non-neutral hue families reduces cohesion
+  const nonNeutralFamilies = new Set<string>();
+  for (const area of dressedAreas) {
+    const fam = COLOR_MAP[outfit[area].colorId]?.family;
+    if (fam && fam !== 'neutrals') {
+      nonNeutralFamilies.add(fam);
+    }
+  }
+  if (nonNeutralFamilies.size >= 3) {
+    score -= (nonNeutralFamilies.size - 2) * 6;
+  }
+
+  // Leather harmony check (black shoes + brown briefcase/leather watch or vice versa)
+  if (shoesActive) {
+    const shoeColor = outfit.shoes.colorId;
+    const shoeIsBrown = BROWN_LEATHER_COLORS.has(shoeColor);
+    const shoeIsBlack = shoeColor === 'black';
+
+    for (const accArea of ['watch', 'bag'] as const) {
+      const accItem = ITEM_MAP[outfit[accArea].itemId];
+      if (!accItem || accItem.isNoneOption) continue;
+      if (accItem.id !== 'leather-watch' && accItem.id !== 'briefcase') continue;
+      const accColor = outfit[accArea].colorId;
+      if ((shoeIsBrown && accColor === 'black') || (shoeIsBlack && BROWN_LEATHER_COLORS.has(accColor))) {
+        score -= 4;
+      } else if (shoeColor === accColor) {
+        score += 1.5;
+      }
+    }
+  }
+
+  // Occasion preferred palette bonus
   if (
     topActive &&
     bottomActive &&
     occConfig.preferredColors.includes(outfit.top.colorId) &&
     occConfig.preferredColors.includes(outfit.bottom.colorId)
   ) {
-    score = Math.min(99, score + 3);
+    score += 2.5;
   }
+
+  // Occasion formality check
+  let occasionTip: string | null = null;
+  const mismatchedItems: string[] = [];
+  for (const area of dressedAreas) {
+    const item = ITEM_MAP[outfit[area].itemId];
+    if (!item || item.isNoneOption) continue;
+    if (!occConfig.idealFormality.includes(item.formality)) {
+      mismatchedItems.push(item.name);
+      score -= area === 'top' || area === 'bottom' ? 5 : 2.5;
+    }
+  }
+
+  if (mismatchedItems.length > 0) {
+    if (occasion === 'Office' || occasion === 'Special') {
+      occasionTip = `${mismatchedItems[0]} reads casual for ${occasion} — try tailored pieces for sharper polish.`;
+    } else if (occasion === 'Sport') {
+      occasionTip = `${mismatchedItems[0]} is structured for ${occasion} — lighter pieces improve comfort.`;
+    }
+  }
+
   if (!shoesActive) {
-    score = Math.min(score, 93);
+    score = Math.min(score, 88);
   }
-  score = Math.min(99, Math.max(68, score));
+  if (!topActive || !bottomActive) {
+    score = Math.min(score, 84);
+  }
+
+  const finalScore = Math.min(99, Math.max(42, Math.round(score)));
 
   let label = 'Balanced match';
   let summary = 'Clean proportions and reliable everyday color pairing.';
 
-  if (score >= 95) {
-    label = 'Best color harmony';
-    summary = `Balanced ${occasion.toLowerCase()} palette with cohesive tone pairing across every layer.`;
-  } else if (score >= 90) {
-    label = 'Great color harmony';
-    summary = 'Strong coordination across core garments and accessories.';
-  } else if (score >= 82) {
-    label = 'Good coordination';
-    summary = 'Wearable everyday contrast across your selected layers.';
+  if (finalScore >= 94) {
+    label = 'Editorial harmony';
+    summary = `Refined ${occasion.toLowerCase()} palette with cohesive tone pairing across every layer.`;
+  } else if (finalScore >= 87) {
+    label = 'Great harmony';
+    summary = 'Strong coordination across core garments and finishing accessories.';
+  } else if (finalScore >= 76) {
+    label = 'Good balance';
+    summary = 'Wearable contrast — fine-tune accessories or tones to elevate cohesion.';
+  } else if (finalScore >= 64) {
+    label = 'Bold contrast';
+    summary = 'Competing tones detected — use Complete Your Look or Style My Look to tighten the palette.';
   } else {
-    label = 'Casual contrast';
-    summary = 'High contrast — use Complete Your Look or Style My Look to tighten the palette.';
+    label = 'Needs balance';
+    summary = 'Clashing hues or formality mix — click Style My Look for an instant harmonized palette.';
   }
 
-  return { score, label, summary };
+  return { score: finalScore, label, summary, occasionTip };
 }

@@ -1,22 +1,25 @@
-import React, { useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  ArrowLeft,
   Bookmark,
-  ChevronRight,
-  GripVertical,
-  RotateCcw,
+  Check,
+  Download,
+  FolderHeart,
+  Maximize2,
+  Minimize2,
+  Redo2,
+  Share2,
   Sparkles,
-  Trash2,
-  X,
+  Undo2,
+  Wand2,
 } from 'lucide-react';
 import {
-  CLOTHING_ITEMS,
   COLOR_MAP,
   EMPTY_OUTFIT,
-  getAssetUrl,
   ITEM_MAP,
   OCCASION_MAP,
   OCCASIONS,
+  parseOutfitFromQuery,
+  serializeOutfitToQuery,
 } from './data/customizerData';
 import {
   calculateOutfitScore,
@@ -30,54 +33,98 @@ import type {
   OutfitArea,
   OutfitState,
   SavedCustomLook,
+  StudioZoomView,
 } from './types/customizer';
 import { ModelCanvas, STUDIO_THEMES } from './components/ModelCanvas';
+import { AREA_LABELS, AREA_LIST, PiecesPanel } from './components/PiecesPanel';
+import { RecommendationsPanel } from './components/RecommendationsPanel';
+import { SavedLooksDrawer } from './components/SavedLooksDrawer';
+import { exportOutfitLookCard } from './utils/exportLookCard';
 
-const AREA_LIST: OutfitArea[] = ['head', 'top', 'bottom', 'shoes', 'watch', 'bag'];
+const SAVED_KEY = 'fitmatch_custom_looks_v4';
+const MAX_HISTORY = 30;
+const MAX_SAVED_LOOKS = 20;
 
-const AREA_LABELS: Record<OutfitArea, string> = {
-  head: 'Head',
-  top: 'Top',
-  bottom: 'Bottom',
-  shoes: 'Shoes',
-  watch: 'Watch',
-  bag: 'Bag',
-};
+function outfitsEqual(a: OutfitState, b: OutfitState): boolean {
+  return AREA_LIST.every(
+    (area) => a[area].itemId === b[area].itemId && a[area].colorId === b[area].colorId,
+  );
+}
 
-/** Focus framing per body region so 896x1200 transparent PNG assets render cleanly in compact tiles */
-const THUMB_VIEW: Record<OutfitArea, { scale: number; origin: string }> = {
-  head: { scale: 4.1, origin: '50% 9.5%' },
-  top: { scale: 2.2, origin: '50% 34%' },
-  bottom: { scale: 1.9, origin: '50% 68%' },
-  shoes: { scale: 3.4, origin: '50% 93%' },
-  watch: { scale: 7.0, origin: '63.8% 50.5%' },
-  bag: { scale: 2.9, origin: '33% 68%' },
-};
+function cloneOutfit(outfit: OutfitState): OutfitState {
+  return {
+    head: { ...outfit.head },
+    top: { ...outfit.top },
+    bottom: { ...outfit.bottom },
+    shoes: { ...outfit.shoes },
+    watch: { ...outfit.watch },
+    bag: { ...outfit.bag },
+  };
+}
 
-const SAVED_KEY = 'fitmatch_custom_looks_v3';
+function getInitialStudioState(): { occasion: OccasionTheme; outfit: OutfitState } {
+  if (typeof window !== 'undefined') {
+    const parsed = parseOutfitFromQuery(window.location.search);
+    if (parsed) return parsed;
+  }
+  return {
+    occasion: 'Office',
+    outfit: cloneOutfit(OCCASION_MAP.Office.defaultOutfit),
+  };
+}
 
 export default function App() {
-  const [occasion, setOccasion] = useState<OccasionTheme>('Office');
+  const initial = useMemo(() => getInitialStudioState(), []);
+
+  const [occasion, setOccasion] = useState<OccasionTheme>(initial.occasion);
+  const [outfit, setOutfit] = useState<OutfitState>(initial.outfit);
+  const [historyPast, setHistoryPast] = useState<OutfitState[]>([]);
+  const [historyFuture, setHistoryFuture] = useState<OutfitState[]>([]);
+
   const [activeArea, setActiveArea] = useState<OutfitArea>('top');
   const [leftView, setLeftView] = useState<'overview' | 'items'>('overview');
-  const [mobilePanel, setMobilePanel] = useState<'studio' | 'pieces' | 'colors'>('studio');
+  const [mobileTab, setMobileTab] = useState<'pieces' | 'match'>('pieces');
+  const [mobileStageExpanded, setMobileStageExpanded] = useState(false);
+  const [zoomView, setZoomView] = useState<StudioZoomView>('full');
+
   const [expandedCats, setExpandedCats] = useState<Partial<Record<OutfitArea, boolean>>>({});
   const [savedDrawerOpen, setSavedDrawerOpen] = useState(false);
 
-  const [outfit, setOutfit] = useState<OutfitState>(() => OCCASION_MAP['Office'].defaultOutfit);
   const [draggedArea, setDraggedArea] = useState<OutfitArea | null>(null);
   const [dropWarning, setDropWarning] = useState<string | null>(null);
   const [styledFeedback, setStyledFeedback] = useState(false);
+  const [savedFeedback, setSavedFeedback] = useState<'saved' | 'duplicate' | null>(null);
+  const [shareFeedback, setShareFeedback] = useState(false);
+  const [exporting, setExporting] = useState(false);
 
   const [savedLooks, setSavedLooks] = useState<SavedCustomLook[]>(() => {
     try {
-      const raw = localStorage.getItem(SAVED_KEY);
+      const raw = localStorage.getItem(SAVED_KEY) ?? localStorage.getItem('fitmatch_custom_looks_v3');
       return raw ? (JSON.parse(raw) as SavedCustomLook[]) : [];
     } catch {
       return [];
     }
   });
-  const [savedToast, setSavedToast] = useState(false);
+
+  // Safe timer refs with cleanup on unmount
+  const timersRef = useRef<Record<string, number>>({});
+  const scheduleTimer = useCallback((key: string, fn: () => void, ms: number) => {
+    if (timersRef.current[key]) {
+      window.clearTimeout(timersRef.current[key]);
+    }
+    timersRef.current[key] = window.setTimeout(() => {
+      delete timersRef.current[key];
+      fn();
+    }, ms);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      for (const id of Object.values(timersRef.current)) {
+        window.clearTimeout(id);
+      }
+    };
+  }, []);
 
   useEffect(() => {
     try {
@@ -87,47 +134,118 @@ export default function App() {
     }
   }, [savedLooks]);
 
+  const commitOutfit = useCallback((updater: (prev: OutfitState) => OutfitState) => {
+    setOutfit((prev) => {
+      const next = updater(prev);
+      if (outfitsEqual(prev, next)) return prev;
+      setHistoryPast((past) => [...past.slice(-(MAX_HISTORY - 1)), cloneOutfit(prev)]);
+      setHistoryFuture([]);
+      return next;
+    });
+  }, []);
+
+  const handleUndo = useCallback(() => {
+    setHistoryPast((past) => {
+      if (past.length === 0) return past;
+      const previous = past[past.length - 1];
+      setOutfit((current) => {
+        setHistoryFuture((future) => [cloneOutfit(current), ...future.slice(0, MAX_HISTORY - 1)]);
+        return previous;
+      });
+      return past.slice(0, -1);
+    });
+  }, []);
+
+  const handleRedo = useCallback(() => {
+    setHistoryFuture((future) => {
+      if (future.length === 0) return future;
+      const next = future[0];
+      setOutfit((current) => {
+        setHistoryPast((past) => [...past.slice(-(MAX_HISTORY - 1)), cloneOutfit(current)]);
+        return next;
+      });
+      return future.slice(1);
+    });
+  }, []);
+
+  // Global keyboard shortcuts: Ctrl/Cmd+Z for Undo, Ctrl/Cmd+Shift+Z or Ctrl+Y for Redo
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (!(e.metaKey || e.ctrlKey)) return;
+      const key = e.key.toLowerCase();
+      if (key === 'z' && !e.shiftKey) {
+        e.preventDefault();
+        handleUndo();
+      } else if ((key === 'z' && e.shiftKey) || key === 'y') {
+        e.preventDefault();
+        handleRedo();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [handleUndo, handleRedo]);
+
   const occConfig = OCCASION_MAP[occasion];
   const studioTheme = STUDIO_THEMES[occasion];
-  const outfitScore = calculateOutfitScore(outfit, occasion);
-  const activeItemColorOptions = getActiveItemColorOptions(activeArea, outfit, occasion);
-  const completeLook = getMatchingRecommendations(outfit, {
-    activeArea,
-    occasion,
-    maxPerCategory: 8,
-  });
+  const isCustomComparedToOccasion = !outfitsEqual(outfit, occConfig.defaultOutfit);
 
-  const activePaletteEntries = AREA_LIST.flatMap((area) => {
-    const sel = outfit[area];
-    const item = ITEM_MAP[sel.itemId];
-    const color = COLOR_MAP[sel.colorId];
-    if (!item || item.isNoneOption || !color) return [];
-    return [{ area, color }];
-  });
+  const outfitScore = useMemo(() => calculateOutfitScore(outfit, occasion), [outfit, occasion]);
 
-  const areaItems = CLOTHING_ITEMS.filter((item) => item.area === activeArea);
-  const draggableItems = areaItems.filter((item) => !item.isNoneOption);
-  const noneItem = areaItems.find((item) => item.isNoneOption);
+  const activeItemColorOptions = useMemo(
+    () => getActiveItemColorOptions(activeArea, outfit, occasion),
+    [activeArea, outfit, occasion],
+  );
+
+  const completeLook = useMemo(
+    () =>
+      getMatchingRecommendations(outfit, {
+        activeArea,
+        occasion,
+        maxPerCategory: 8,
+      }),
+    [outfit, activeArea, occasion],
+  );
+
+  const activePaletteEntries = useMemo(
+    () =>
+      AREA_LIST.flatMap((area) => {
+        const sel = outfit[area];
+        const item = ITEM_MAP[sel.itemId];
+        const color = COLOR_MAP[sel.colorId];
+        if (!item || item.isNoneOption || !color) return [];
+        return [{ area, color }];
+      }),
+    [outfit],
+  );
 
   const handleOccasionChange = (nextOcc: OccasionTheme) => {
+    const wasUsingCurrentDefault = outfitsEqual(outfit, OCCASION_MAP[occasion].defaultOutfit);
     setOccasion(nextOcc);
-    setOutfit(OCCASION_MAP[nextOcc].defaultOutfit);
-    setActiveArea('top');
+    setDropWarning(null);
+    // Preserve custom user outfits when testing different studio moods; auto-load preset only if unmodified
+    if (wasUsingCurrentDefault) {
+      commitOutfit(() => cloneOutfit(OCCASION_MAP[nextOcc].defaultOutfit));
+    }
+  };
+
+  const handleApplyOccasionPreset = () => {
+    commitOutfit(() => cloneOutfit(OCCASION_MAP[occasion].defaultOutfit));
     setDropWarning(null);
   };
 
   const handleSelectAreaFromCanvas = (area: OutfitArea) => {
     setActiveArea(area);
     setLeftView('items');
+    setMobileTab('pieces');
+    setMobileStageExpanded(false);
   };
 
   const applyItemSelection = (area: OutfitArea, item: ClothingItem, preferredColorId?: string) => {
-    setOutfit((prev) => {
+    commitOutfit((prev) => {
       const currentColor = preferredColorId ?? prev[area].colorId;
       const nextColor = item.supportedColors.includes(currentColor)
         ? currentColor
         : item.supportedColors[0];
-
       return {
         ...prev,
         [area]: {
@@ -137,6 +255,13 @@ export default function App() {
       };
     });
     setActiveArea(area);
+  };
+
+  const handleSelectColor = (area: OutfitArea, colorId: string) => {
+    commitOutfit((prev) => ({
+      ...prev,
+      [area]: { ...prev[area], colorId },
+    }));
   };
 
   const applyCategoryColorRecommendation = (
@@ -150,7 +275,7 @@ export default function App() {
       ? colorId
       : targetItem.supportedColors[0];
 
-    setOutfit((prev) => ({
+    commitOutfit((prev) => ({
       ...prev,
       [category]: {
         itemId: targetItem.id,
@@ -165,8 +290,8 @@ export default function App() {
     if (!item) return false;
 
     if (item.area !== targetArea) {
-      setDropWarning(`${item.name} belongs in the ${AREA_LABELS[item.area]} area`);
-      setTimeout(() => setDropWarning(null), 2400);
+      setDropWarning(`${item.name} belongs in the ${AREA_LABELS[item.area]} zone`);
+      scheduleTimer('dropWarn', () => setDropWarning(null), 2400);
       return false;
     }
 
@@ -176,106 +301,206 @@ export default function App() {
   };
 
   const handleStyleMyLook = () => {
-    setOutfit((prev) => styleRemainingOutfit(activeArea, prev, occasion));
+    commitOutfit((prev) => styleRemainingOutfit(activeArea, prev, occasion));
     setStyledFeedback(true);
-    setTimeout(() => setStyledFeedback(false), 1800);
+    scheduleTimer('styled', () => setStyledFeedback(false), 1800);
   };
 
   const handleResetLook = () => {
-    setOutfit(EMPTY_OUTFIT);
+    commitOutfit(() => cloneOutfit(EMPTY_OUTFIT));
     setDropWarning(null);
   };
 
   const handleSaveLook = () => {
+    const duplicate = savedLooks.find(
+      (look) => look.occasion === occasion && outfitsEqual(look.outfit, outfit),
+    );
+    if (duplicate) {
+      setSavedFeedback('duplicate');
+      scheduleTimer('saved', () => setSavedFeedback(null), 2000);
+      return;
+    }
+
     const topItem = ITEM_MAP[outfit.top.itemId];
     const bottomItem = ITEM_MAP[outfit.bottom.itemId];
     const topCol = COLOR_MAP[outfit.top.colorId];
     const botCol = COLOR_MAP[outfit.bottom.colorId];
 
-    const topLabel = topItem?.isNoneOption ? 'Base' : `${topCol?.name ?? ''} ${topItem?.name ?? ''}`.trim();
-    const botLabel = bottomItem?.isNoneOption ? '' : ` · ${botCol?.name ?? ''} ${bottomItem?.name ?? ''}`.trim();
-    const title = `${occasion} — ${topLabel}${botLabel}`;
+    const topLabel = topItem?.isNoneOption
+      ? 'Base'
+      : `${topCol?.name ?? ''} ${topItem?.name ?? ''}`.trim();
+    const botText = bottomItem?.isNoneOption
+      ? ''
+      : `${botCol?.name ?? ''} ${bottomItem?.name ?? ''}`.trim();
+    const title = botText ? `${topLabel} · ${botText}` : topLabel;
 
     const newLook: SavedCustomLook = {
       id: `look-${Date.now()}`,
       title,
       occasion,
-      outfit,
+      outfit: cloneOutfit(outfit),
       score: outfitScore.score,
       createdAt: new Date().toISOString(),
     };
 
-    setSavedLooks((prev) => [newLook, ...prev].slice(0, 12));
-    setSavedToast(true);
-    setTimeout(() => setSavedToast(false), 2000);
+    setSavedLooks((prev) => [newLook, ...prev].slice(0, MAX_SAVED_LOOKS));
+    setSavedFeedback('saved');
+    scheduleTimer('saved', () => setSavedFeedback(null), 2000);
+  };
+
+  const handleShareLook = async () => {
+    const query = serializeOutfitToQuery(occasion, outfit);
+    const shareUrl = `${window.location.origin}${window.location.pathname}${query}`;
+    try {
+      window.history.replaceState(null, '', query);
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(shareUrl);
+      }
+      setShareFeedback(true);
+      scheduleTimer('share', () => setShareFeedback(false), 2000);
+    } catch {
+      // Fallback if clipboard blocked
+      window.history.replaceState(null, '', query);
+      setShareFeedback(true);
+      scheduleTimer('share', () => setShareFeedback(false), 2000);
+    }
+  };
+
+  const handleExportCard = async () => {
+    if (exporting) return;
+    setExporting(true);
+    try {
+      await exportOutfitLookCard(occasion, outfit, outfitScore);
+    } finally {
+      setExporting(false);
+    }
+  };
+
+  const handleLoadSavedLook = (look: SavedCustomLook) => {
+    setOccasion(look.occasion);
+    commitOutfit(() => cloneOutfit(look.outfit));
+    setSavedDrawerOpen(false);
   };
 
   const handleDeleteSaved = (id: string) => {
     setSavedLooks((prev) => prev.filter((look) => look.id !== id));
   };
 
-  const activeSelection = outfit[activeArea];
-  const activeItem = ITEM_MAP[activeSelection.itemId];
-  const activeColor = COLOR_MAP[activeSelection.colorId];
-
   return (
-    <div className="min-h-screen lg:h-screen lg:overflow-hidden bg-[#F6F5F1] text-[#141413] flex flex-col">
-      {/* COMPACT HEADER (3-zone contract: wordmark — nav links — primary action) */}
-      <header className="h-12 shrink-0 bg-[#F6F5F1] border-b border-[#141413]/8 px-4 lg:px-6 flex items-center justify-between gap-8">
-        <a
-          href="#studio"
-          className="font-display text-base font-bold tracking-tight text-[#141413] whitespace-nowrap shrink-0"
-        >
-          FitMatch
-        </a>
-
-        <nav
-          aria-label="Studio navigation"
-          className="hidden md:flex items-center gap-6 text-xs font-medium text-[#57544D]"
-        >
-          <button
-            type="button"
-            onClick={() => {
-              setLeftView('overview');
-              setMobilePanel('pieces');
+    <div className="h-dvh w-full overflow-hidden bg-[#F6F5F1] text-[#141413] flex flex-col">
+      {/* HEADER BAR */}
+      <header className="h-12 shrink-0 bg-[#F6F5F1] border-b border-[#141413]/8 px-3 sm:px-4 lg:px-6 flex items-center justify-between gap-2 sm:gap-4">
+        <div className="flex items-center gap-2 shrink-0">
+          <a
+            href="#studio"
+            onClick={(e) => {
+              e.preventDefault();
+              setZoomView('full');
             }}
-            className="hover:text-[#141413] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            className="font-display text-sm sm:text-base font-bold tracking-tight text-[#141413] whitespace-nowrap shrink-0"
           >
-            Outfit Pieces
+            FitMatch
+          </a>
+          <span className="hidden sm:inline-block px-1.5 py-0.5 rounded bg-[#141413]/6 text-[10px] font-semibold uppercase tracking-[0.06em] text-[#57544D]">
+            Virtual Studio
+          </span>
+        </div>
+
+        {/* Utility Actions (Undo/Redo, Share, Export, Saved, Save) */}
+        <div className="flex items-center gap-0.5 sm:gap-1.5 shrink-0">
+          <button
+            type="button"
+            onClick={handleUndo}
+            disabled={historyPast.length === 0}
+            title="Undo (Ctrl+Z)"
+            aria-label="Undo last outfit change"
+            className="p-1.5 rounded-lg text-[#57544D] hover:text-[#141413] hover:bg-[#141413]/6 disabled:opacity-30 disabled:pointer-events-none transition-colors cursor-pointer"
+          >
+            <Undo2 className="w-3.5 h-3.5" />
           </button>
           <button
             type="button"
-            onClick={() => setMobilePanel('studio')}
-            className="hover:text-[#141413] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            onClick={handleRedo}
+            disabled={historyFuture.length === 0}
+            title="Redo (Ctrl+Shift+Z)"
+            aria-label="Redo outfit change"
+            className="p-1.5 rounded-lg text-[#57544D] hover:text-[#141413] hover:bg-[#141413]/6 disabled:opacity-30 disabled:pointer-events-none transition-colors cursor-pointer"
           >
-            Your Look
+            <Redo2 className="w-3.5 h-3.5" />
           </button>
+
+          <div className="w-px h-4 bg-[#141413]/10 mx-0.5 hidden sm:block" />
+
+          <button
+            type="button"
+            onClick={handleShareLook}
+            title="Copy shareable look link"
+            aria-label="Copy shareable link"
+            className="inline-flex items-center gap-1 p-1.5 sm:px-2 rounded-lg text-xs font-medium text-[#57544D] hover:text-[#141413] hover:bg-[#141413]/6 transition-colors cursor-pointer"
+          >
+            {shareFeedback ? (
+              <Check className="w-3.5 h-3.5 text-emerald-700" />
+            ) : (
+              <Share2 className="w-3.5 h-3.5" />
+            )}
+            <span className="hidden md:inline">{shareFeedback ? 'Copied' : 'Share'}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={handleExportCard}
+            disabled={exporting}
+            title="Download Look Card PNG"
+            aria-label="Download Look Card PNG"
+            className="inline-flex items-center gap-1 p-1.5 sm:px-2 rounded-lg text-xs font-medium text-[#57544D] hover:text-[#141413] hover:bg-[#141413]/6 disabled:opacity-50 transition-colors cursor-pointer"
+          >
+            <Download className="w-3.5 h-3.5" />
+            <span className="hidden md:inline">{exporting ? 'Saving...' : 'Export'}</span>
+          </button>
+
           <button
             type="button"
             onClick={() => setSavedDrawerOpen(true)}
-            className="hover:text-[#141413] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            aria-label="Open Saved Looks"
+            className="inline-flex items-center gap-1 p-1.5 sm:px-2 rounded-lg text-xs font-medium text-[#57544D] hover:text-[#141413] hover:bg-[#141413]/6 transition-colors cursor-pointer"
           >
-            Saved Looks{savedLooks.length > 0 ? ` (${savedLooks.length})` : ''}
+            <FolderHeart className="w-3.5 h-3.5" />
+            <span className="hidden sm:inline">Saved</span>
+            {savedLooks.length > 0 && (
+              <span className="px-1.5 py-0.2 rounded-full bg-[#141413]/10 text-[10px] font-mono font-semibold text-[#141413]">
+                {savedLooks.length}
+              </span>
+            )}
           </button>
-        </nav>
 
-        <button
-          type="button"
-          onClick={handleSaveLook}
-          className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-semibold bg-[#141413] text-white hover:bg-[#2B2B29] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-        >
-          <Bookmark className="w-3.5 h-3.5" />
-          <span>{savedToast ? 'Saved' : 'Save Look'}</span>
-        </button>
+          <button
+            type="button"
+            onClick={handleSaveLook}
+            className="inline-flex items-center gap-1 px-2.5 sm:px-3 py-1.5 rounded-lg text-xs font-semibold bg-[#141413] text-white hover:bg-[#2B2B29] transition-colors whitespace-nowrap shrink-0 cursor-pointer ml-0.5"
+          >
+            <Bookmark className="w-3.5 h-3.5" />
+            <span>
+              {savedFeedback === 'saved' ? (
+                'Saved'
+              ) : savedFeedback === 'duplicate' ? (
+                'Saved'
+              ) : (
+                <>
+                  Save<span className="hidden sm:inline"> Look</span>
+                </>
+              )}
+            </span>
+          </button>
+        </div>
       </header>
 
-      {/* COMPACT OCCASION BAR */}
+      {/* OCCASION & STUDIO MOOD BAR */}
       <section
         aria-label="Occasion selector"
-        className="shrink-0 bg-white border-b border-[#141413]/8 px-4 lg:px-6 py-2 flex items-center justify-between gap-4"
+        className="shrink-0 bg-white border-b border-[#141413]/8 px-3 sm:px-4 lg:px-6 py-2 flex items-center justify-between gap-2.5"
       >
-        <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
-          <span className="text-[11px] font-medium text-[#6B6860] mr-1.5 shrink-0">
+        <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar min-w-0">
+          <span className="text-[11px] font-medium text-[#6B6860] mr-1 shrink-0 hidden sm:inline">
             Occasion
           </span>
           {OCCASIONS.map((occ) => {
@@ -285,7 +510,7 @@ export default function App() {
                 key={occ.id}
                 type="button"
                 onClick={() => handleOccasionChange(occ.id)}
-                className={`px-3 py-1 rounded-full text-[11px] font-semibold uppercase tracking-[0.04em] border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                className={`px-2.5 sm:px-3 py-1 rounded-full text-[11px] font-semibold uppercase tracking-[0.04em] border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                   selected
                     ? 'bg-[#141413] text-white border-[#141413]'
                     : 'bg-[#FAF9F7] text-[#57544D] border-[#141413]/10 hover:border-[#141413]/25 hover:text-[#141413]'
@@ -297,324 +522,66 @@ export default function App() {
           })}
         </div>
 
-        <p className="text-[11px] text-[#6B6860] hidden lg:block whitespace-nowrap shrink-0">
-          Build your look. Match your colors.
-        </p>
+        <div className="flex items-center gap-2 shrink-0">
+          {isCustomComparedToOccasion ? (
+            <button
+              type="button"
+              onClick={handleApplyOccasionPreset}
+              title={`Load ${occConfig.name} Preset`}
+              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-[#F2EFE9] text-[#141413] border border-[#141413]/12 hover:bg-[#E7E2D8] transition-colors whitespace-nowrap cursor-pointer"
+            >
+              <Wand2 className="w-3 h-3" />
+              <span className="sm:hidden">Preset</span>
+              <span className="hidden sm:inline">Load {occConfig.name} Preset</span>
+            </button>
+          ) : (
+            <p className="text-[11px] text-[#6B6860] hidden xl:block whitespace-nowrap">
+              {occConfig.tagline}
+            </p>
+          )}
+        </div>
       </section>
 
-      {/* MOBILE / TABLET PANEL TABS (< 1024px) */}
-      <div className="lg:hidden shrink-0 bg-[#FAF9F7] border-b border-[#141413]/8 px-4 py-2 flex items-center justify-between gap-2">
-        <div className="flex items-center gap-1 bg-[#EFECE6] p-0.5 rounded-lg">
-          {(
-            [
-              ['studio', 'Your Look'],
-              ['pieces', 'Outfit Pieces'],
-              ['colors', 'Complete Look'],
-            ] as const
-          ).map(([key, label]) => (
-            <button
-              key={key}
-              type="button"
-              onClick={() => setMobilePanel(key)}
-              className={`px-3 py-1 rounded-md text-xs font-medium transition-colors whitespace-nowrap cursor-pointer ${
-                mobilePanel === key
-                  ? 'bg-white text-[#141413] shadow-xs'
-                  : 'text-[#57544D]'
-              }`}
-            >
-              {label}
-            </button>
-          ))}
+      {/* MAIN STUDIO WORKSPACE */}
+      <main id="studio" className="flex-1 min-h-0 flex flex-col lg:grid lg:grid-cols-[27%_44%_29%]">
+        {/* DESKTOP LEFT PANEL: OUTFIT PIECES (hidden on < lg; mobile uses bottom split sheet) */}
+        <div className="hidden lg:block h-full min-h-0">
+          <PiecesPanel
+            outfit={outfit}
+            activeArea={activeArea}
+            leftView={leftView}
+            activeItemColorOptions={activeItemColorOptions}
+            wornCount={activePaletteEntries.length}
+            onSetActiveArea={setActiveArea}
+            onSetLeftView={setLeftView}
+            onSelectItem={applyItemSelection}
+            onSelectColor={handleSelectColor}
+            onDragStartPiece={setDraggedArea}
+            onDragEndPiece={() => setDraggedArea(null)}
+            onResetLook={handleResetLook}
+          />
         </div>
-        <button
-          type="button"
-          onClick={() => setSavedDrawerOpen(true)}
-          className="text-xs font-medium text-[#57544D] hover:text-[#141413] whitespace-nowrap cursor-pointer"
-        >
-          Saved ({savedLooks.length})
-        </button>
-      </div>
 
-      {/* MAIN 3-COLUMN SINGLE-VIEWPORT FASHION STUDIO (27% / 43% / 30%) */}
-      <main
-        id="studio"
-        className="flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-[27%_43%_30%]"
-      >
-        {/* LEFT PANEL: OUTFIT PIECES (~27%) */}
-        <aside
-          aria-label="Outfit Pieces"
-          className={`${
-            mobilePanel === 'pieces' ? 'flex' : 'hidden'
-          } lg:flex flex-col h-full min-h-0 bg-[#FAF9F7] lg:border-r border-[#141413]/8`}
-        >
-          {/* Left Panel Header */}
-          <div className="px-4 py-3 border-b border-[#141413]/8 flex items-center justify-between gap-2 shrink-0">
-            {leftView === 'overview' ? (
-              <>
-                <h2 className="font-display text-xs font-bold uppercase tracking-[0.07em] text-[#141413]">
-                  Outfit Pieces
-                </h2>
-                <span className="text-[11px] text-[#6B6860]">Select category</span>
-              </>
-            ) : (
-              <>
-                <button
-                  type="button"
-                  onClick={() => setLeftView('overview')}
-                  className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#141413] hover:text-[#57544D] transition-colors cursor-pointer"
-                >
-                  <ArrowLeft className="w-3.5 h-3.5" />
-                  <span>All Pieces</span>
-                </button>
-                <span className="text-[11px] font-bold uppercase tracking-[0.07em] text-[#6B6860]">
-                  {AREA_LABELS[activeArea]}
-                </span>
-              </>
-            )}
-          </div>
-
-          {/* Left Panel Body (Internal scroll only when needed) */}
-          <div className="flex-1 min-h-0 overflow-y-auto studio-scroll px-4 py-3">
-            {leftView === 'overview' ? (
-              <div className="space-y-2">
-                {AREA_LIST.map((area) => {
-                  const sel = outfit[area];
-                  const item = ITEM_MAP[sel.itemId];
-                  const col = COLOR_MAP[sel.colorId];
-                  const isSelected = activeArea === area;
-                  const isNone = Boolean(item?.isNoneOption);
-                  const thumbUrl = !isNone ? getAssetUrl(sel.itemId, sel.colorId) : null;
-                  const thumbStyle = THUMB_VIEW[area];
-
-                  return (
-                    <button
-                      key={area}
-                      type="button"
-                      onClick={() => {
-                        setActiveArea(area);
-                        setLeftView('items');
-                      }}
-                      className={`w-full text-left rounded-lg px-2.5 py-2 border transition-colors flex items-center justify-between gap-2.5 cursor-pointer ${
-                        isSelected
-                          ? 'bg-white border-[#141413]'
-                          : 'bg-white/60 border-[#141413]/8 hover:border-[#141413]/25 hover:bg-white'
-                      }`}
-                    >
-                      <div className="flex items-center gap-2.5 min-w-0">
-                        <div className="w-10 h-10 rounded-md bg-[#EAE8E2] overflow-hidden shrink-0 flex items-center justify-center">
-                          {thumbUrl ? (
-                            <img
-                              src={thumbUrl}
-                              alt={item?.name ?? area}
-                              className="w-full h-full object-contain pointer-events-none"
-                              style={{
-                                transform: `scale(${thumbStyle.scale})`,
-                                transformOrigin: thumbStyle.origin,
-                              }}
-                              referrerPolicy="no-referrer"
-                              draggable={false}
-                            />
-                          ) : (
-                            <span className="text-[10px] text-[#75726B]">—</span>
-                          )}
-                        </div>
-                        <div className="min-w-0">
-                          <span className="text-[10px] font-bold uppercase tracking-[0.06em] text-[#75726B] block">
-                            {AREA_LABELS[area]}
-                          </span>
-                          <p className="text-xs font-semibold text-[#141413] truncate">
-                            {isNone ? 'None' : item?.name}
-                          </p>
-                          {!isNone && col && (
-                            <span className="inline-flex items-center gap-1.5 text-[11px] text-[#57544D] mt-0.5">
-                              <span
-                                className={`w-2.5 h-2.5 rounded-full shrink-0 ${
-                                  col.needsBorder ? 'border border-[#141413]/25' : ''
-                                }`}
-                                style={{ backgroundColor: col.hex }}
-                              />
-                              <span className="truncate">{col.name}</span>
-                            </span>
-                          )}
-                        </div>
-                      </div>
-
-                      <ChevronRight className="w-3.5 h-3.5 text-[#75726B] shrink-0" />
-                    </button>
-                  );
-                })}
-              </div>
-            ) : (
-              <div className="space-y-3.5">
-                {/* Active Item Color Picker inside left panel */}
-                {!activeItem?.isNoneOption && activeItemColorOptions.length > 0 && (
-                  <div className="pb-3 border-b border-[#141413]/8">
-                    <div className="flex items-baseline justify-between mb-2">
-                      <span className="text-[11px] font-semibold uppercase tracking-[0.06em] text-[#57544D]">
-                        Color
-                      </span>
-                      <span className="text-[11px] font-medium text-[#141413]">
-                        {activeColor?.name}
-                      </span>
-                    </div>
-                    <div className="flex flex-wrap gap-1.5">
-                      {activeItemColorOptions.map((opt) => {
-                        const col = COLOR_MAP[opt.colorId];
-                        if (!col) return null;
-                        const isApplied = activeSelection.colorId === opt.colorId;
-                        return (
-                          <button
-                            key={opt.colorId}
-                            type="button"
-                            onClick={() => {
-                              setOutfit((prev) => ({
-                                ...prev,
-                                [activeArea]: { ...prev[activeArea], colorId: opt.colorId },
-                              }));
-                            }}
-                            title={`${col.name} · ${opt.score}`}
-                            aria-label={`Set ${AREA_LABELS[activeArea]} color to ${col.name}`}
-                            className={`w-6 h-6 rounded-full transition-transform cursor-pointer ${
-                              isApplied
-                                ? 'ring-2 ring-[#141413] ring-offset-2 scale-105'
-                                : 'hover:scale-105'
-                            } ${col.needsBorder ? 'border border-[#141413]/25' : ''}`}
-                            style={{ backgroundColor: col.hex }}
-                          />
-                        );
-                      })}
-                    </div>
-                  </div>
-                )}
-
-                {/* Visual Draggable Garment Item List */}
-                <div className="space-y-2">
-                  {draggableItems.map((item) => {
-                    const previewColorId =
-                      outfit[activeArea].itemId === item.id &&
-                      item.supportedColors.includes(outfit[activeArea].colorId)
-                        ? outfit[activeArea].colorId
-                        : item.supportedColors[0];
-                    const previewUrl = getAssetUrl(item.id, previewColorId);
-                    const isActive = outfit[activeArea].itemId === item.id;
-                    const thumbStyle = THUMB_VIEW[item.area];
-
-                    return (
-                      <div
-                        key={item.id}
-                        draggable
-                        onDragStart={(e) => {
-                          setDraggedArea(item.area);
-                          e.dataTransfer.setData(
-                            'application/x-fitmatch-piece',
-                            JSON.stringify({ itemId: item.id, colorId: previewColorId }),
-                          );
-                          e.dataTransfer.setData(
-                            'text/plain',
-                            JSON.stringify({ itemId: item.id, colorId: previewColorId }),
-                          );
-                          e.dataTransfer.effectAllowed = 'copy';
-                        }}
-                        onDragEnd={() => setDraggedArea(null)}
-                        onClick={() => applyItemSelection(activeArea, item)}
-                        role="button"
-                        tabIndex={0}
-                        onKeyDown={(e) => {
-                          if (e.key === 'Enter' || e.key === ' ') {
-                            e.preventDefault();
-                            applyItemSelection(activeArea, item);
-                          }
-                        }}
-                        className={`group rounded-lg border p-2 transition-colors flex items-center gap-3 cursor-grab active:cursor-grabbing ${
-                          isActive
-                            ? 'bg-white border-[#141413]'
-                            : 'bg-white/65 border-[#141413]/10 hover:border-[#141413]/30 hover:bg-white'
-                        }`}
-                      >
-                        <div className="relative w-14 h-14 rounded-md bg-[#EAE8E2] overflow-hidden shrink-0 flex items-center justify-center">
-                          {previewUrl ? (
-                            <img
-                              src={previewUrl}
-                              alt={item.name}
-                              className="w-full h-full object-contain pointer-events-none"
-                              style={{
-                                transform: `scale(${thumbStyle.scale})`,
-                                transformOrigin: thumbStyle.origin,
-                              }}
-                              referrerPolicy="no-referrer"
-                              draggable={false}
-                            />
-                          ) : (
-                            <span className="text-[11px] text-[#6B6860]">{item.category}</span>
-                          )}
-                        </div>
-                        <div className="min-w-0 flex-1">
-                          <p className="text-xs font-semibold text-[#141413] truncate">
-                            {item.name}
-                          </p>
-                          <p className="text-[11px] text-[#6B6860]">
-                            {item.supportedColors.length} colors · Drag or click
-                          </p>
-                        </div>
-                        <GripVertical className="w-3.5 h-3.5 text-[#75726B]/60 opacity-0 group-hover:opacity-100 transition-opacity shrink-0" />
-                      </div>
-                    );
-                  })}
-
-                  {noneItem && (
-                    <button
-                      type="button"
-                      onClick={() => applyItemSelection(activeArea, noneItem)}
-                      className={`w-full text-left rounded-lg border px-3 py-2 text-xs font-medium transition-colors cursor-pointer ${
-                        activeSelection.itemId === noneItem.id
-                          ? 'bg-[#141413] text-white border-[#141413]'
-                          : 'bg-white/60 text-[#57544D] border-[#141413]/10 hover:border-[#141413]/25'
-                      }`}
-                    >
-                      Remove {AREA_LABELS[activeArea]} (None)
-                    </button>
-                  )}
-                </div>
-              </div>
-            )}
-          </div>
-
-          {/* Left Panel Compact Footer */}
-          <div className="px-4 py-2.5 border-t border-[#141413]/8 shrink-0 flex items-center justify-between">
-            <button
-              type="button"
-              onClick={handleResetLook}
-              className="inline-flex items-center gap-1.5 text-[11px] font-medium text-[#57544D] hover:text-[#141413] transition-colors cursor-pointer"
-            >
-              <RotateCcw className="w-3 h-3" />
-              <span>Reset Look</span>
-            </button>
-            <span className="text-[11px] text-[#75726B]">
-              {activePaletteEntries.length} of 6 worn
-            </span>
-          </div>
-        </aside>
-
-        {/* CENTER: ADAPTIVE FASHION STUDIO (~43%) */}
+        {/* CENTER (DESKTOP) / TOP PINNED LIVE STAGE (MOBILE & TABLET): VIRTUAL TRY-ON STUDIO */}
         <section
           aria-label="Your Look Fashion Studio"
           className={`${
-            mobilePanel === 'studio' ? 'flex' : 'hidden'
-          } lg:flex flex-col h-full min-h-[540px] lg:min-h-0 relative overflow-hidden transition-all duration-300`}
+            mobileStageExpanded ? 'h-[68dvh] sm:h-[70dvh]' : 'h-[43dvh] sm:h-[48dvh]'
+          } lg:h-full shrink-0 lg:shrink flex flex-col min-h-0 relative overflow-hidden transition-all duration-300`}
           style={{ background: studioTheme.wallBg }}
         >
-          {/* Top Studio Header + Discreet Score */}
-          <div className="relative z-20 px-5 pt-3.5 flex items-start justify-between gap-4 shrink-0 pointer-events-none">
-            <div>
+          {/* Top Studio Overlay: Title + Camera Framing + Harmony Score */}
+          <div className="relative z-20 px-3.5 sm:px-5 pt-2.5 sm:pt-3.5 flex items-start justify-between gap-3 shrink-0">
+            <div className="pointer-events-none min-w-0">
               <h1
-                className={`font-display text-xs font-bold uppercase tracking-[0.09em] ${
+                className={`font-display text-[11px] sm:text-xs font-bold uppercase tracking-[0.09em] ${
                   studioTheme.isDark ? 'text-white' : 'text-[#141413]'
                 }`}
               >
                 Your Look
               </h1>
               <p
-                className={`text-[11px] mt-0.5 ${
+                className={`text-[10px] sm:text-[11px] mt-0.5 truncate ${
                   studioTheme.isDark ? 'text-white/65' : 'text-[#57544D]'
                 }`}
               >
@@ -622,37 +589,91 @@ export default function App() {
               </p>
             </div>
 
-            <div className="text-right">
+            {/* Camera Framing Controls (Full / Upper / Lower) + Mobile Expand Toggle */}
+            <div className="flex items-center gap-2 shrink-0">
               <div
-                className={`font-mono text-base font-semibold tabular-nums leading-none ${
-                  studioTheme.isDark ? 'text-white' : 'text-[#141413]'
+                role="group"
+                aria-label="Camera zoom"
+                className={`hidden sm:inline-flex items-center p-0.5 rounded-lg border text-[10px] font-semibold backdrop-blur-sm ${
+                  studioTheme.isDark
+                    ? 'bg-black/30 border-white/15 text-white/75'
+                    : 'bg-white/60 border-[#141413]/10 text-[#57544D]'
                 }`}
               >
-                {outfitScore.score}{' '}
-                <span
-                  className={`text-xs font-normal ${
-                    studioTheme.isDark ? 'text-white/55' : 'text-[#6B6860]'
+                {(
+                  [
+                    ['full', 'Full'],
+                    ['upper', 'Upper'],
+                    ['lower', 'Lower'],
+                  ] as const
+                ).map(([mode, label]) => (
+                  <button
+                    key={mode}
+                    type="button"
+                    onClick={() => setZoomView(mode)}
+                    className={`px-2 py-0.5 rounded-md transition-colors cursor-pointer ${
+                      zoomView === mode
+                        ? studioTheme.isDark
+                          ? 'bg-white text-[#141413]'
+                          : 'bg-[#141413] text-white'
+                        : 'hover:opacity-80'
+                    }`}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+
+              <button
+                type="button"
+                onClick={() => setMobileStageExpanded((v) => !v)}
+                aria-label={mobileStageExpanded ? 'Compact preview' : 'Expand preview'}
+                className={`lg:hidden p-1.5 rounded-lg border backdrop-blur-sm cursor-pointer ${
+                  studioTheme.isDark
+                    ? 'bg-black/30 border-white/15 text-white'
+                    : 'bg-white/65 border-[#141413]/10 text-[#141413]'
+                }`}
+              >
+                {mobileStageExpanded ? (
+                  <Minimize2 className="w-3.5 h-3.5" />
+                ) : (
+                  <Maximize2 className="w-3.5 h-3.5" />
+                )}
+              </button>
+
+              <div className="text-right pointer-events-none">
+                <div
+                  className={`font-mono text-sm sm:text-base font-semibold tabular-nums leading-none ${
+                    studioTheme.isDark ? 'text-white' : 'text-[#141413]'
                   }`}
                 >
-                  / 100
-                </span>
+                  {outfitScore.score}
+                  <span
+                    className={`text-[10px] sm:text-xs font-normal ${
+                      studioTheme.isDark ? 'text-white/55' : 'text-[#6B6860]'
+                    }`}
+                  >
+                    /100
+                  </span>
+                </div>
+                <p
+                  className={`text-[9px] sm:text-[10px] mt-0.5 font-medium ${
+                    studioTheme.isDark ? 'text-white/70' : 'text-[#57544D]'
+                  }`}
+                >
+                  {outfitScore.label}
+                </p>
               </div>
-              <p
-                className={`text-[10px] mt-1 ${
-                  studioTheme.isDark ? 'text-white/65' : 'text-[#6B6860]'
-                }`}
-              >
-                Palette Match
-              </p>
             </div>
           </div>
 
-          {/* Model Hero Stage (75-85% of center studio height, full body visible) */}
+          {/* Model Hero Stage */}
           <div className="flex-1 min-h-0 w-full relative">
             <ModelCanvas
               occasion={occasion}
               outfit={outfit}
               activeArea={activeArea}
+              zoomView={zoomView}
               onSelectArea={handleSelectAreaFromCanvas}
               onDropPiece={handleDropPiece}
               draggedArea={draggedArea}
@@ -662,29 +683,29 @@ export default function App() {
 
           {/* Bottom Studio Bar: YOUR PALETTE + Style My Look */}
           <div
-            className={`relative z-20 px-5 py-2.5 border-t shrink-0 flex items-center justify-between gap-3 backdrop-blur-sm ${
+            className={`relative z-20 px-3.5 sm:px-5 py-2 border-t shrink-0 flex items-center justify-between gap-2.5 backdrop-blur-md ${
               studioTheme.isDark
-                ? 'bg-black/25 border-white/10 text-white'
-                : 'bg-white/45 border-[#141413]/8 text-[#141413]'
+                ? 'bg-black/30 border-white/10 text-white'
+                : 'bg-white/55 border-[#141413]/8 text-[#141413]'
             }`}
           >
-            <div className="min-w-0 flex items-center gap-3 flex-wrap">
+            <div className="min-w-0 flex items-center gap-2.5 overflow-x-auto no-scrollbar">
               <span
-                className={`text-[10px] font-bold uppercase tracking-[0.08em] shrink-0 ${
+                className={`text-[10px] font-bold uppercase tracking-[0.08em] shrink-0 hidden sm:inline ${
                   studioTheme.isDark ? 'text-white/70' : 'text-[#57544D]'
                 }`}
               >
-                Your Palette
+                Palette
               </span>
 
               {activePaletteEntries.length > 0 ? (
-                <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                <div className="flex items-center gap-2.5">
                   {activePaletteEntries.map(({ area, color }) => (
                     <button
                       key={area}
                       type="button"
                       onClick={() => handleSelectAreaFromCanvas(area)}
-                      className={`inline-flex items-center gap-1.5 text-[11px] font-medium transition-opacity hover:opacity-75 cursor-pointer ${
+                      className={`inline-flex items-center gap-1.5 text-[11px] font-medium whitespace-nowrap transition-opacity hover:opacity-75 cursor-pointer ${
                         studioTheme.isDark ? 'text-white' : 'text-[#141413]'
                       }`}
                       title={`${AREA_LABELS[area]}: ${color.name}`}
@@ -693,23 +714,23 @@ export default function App() {
                         className={`w-3 h-3 rounded-full shrink-0 ${
                           color.needsBorder
                             ? studioTheme.isDark
-                              ? 'border border-white/35'
+                              ? 'border border-white/40'
                               : 'border border-[#141413]/25'
                             : ''
                         }`}
                         style={{ backgroundColor: color.hex }}
                       />
-                      <span>{color.name}</span>
+                      <span className="hidden sm:inline">{color.name}</span>
                     </button>
                   ))}
                 </div>
               ) : (
                 <span
-                  className={`text-[11px] ${
+                  className={`text-[11px] whitespace-nowrap ${
                     studioTheme.isDark ? 'text-white/60' : 'text-[#6B6860]'
                   }`}
                 >
-                  Select any item to build your palette
+                  Select any piece to build your palette
                 </span>
               )}
             </div>
@@ -724,221 +745,113 @@ export default function App() {
               }`}
             >
               <Sparkles className="w-3 h-3" />
-              <span>{styledFeedback ? 'Matched' : 'Style My Look'}</span>
+              <span>{styledFeedback ? 'Harmonized!' : 'Style My Look'}</span>
             </button>
           </div>
         </section>
 
-        {/* RIGHT PANEL: COMPLETE YOUR LOOK (~30%) */}
-        <aside
-          aria-label="Complete Your Look"
-          className={`${
-            mobilePanel === 'colors' ? 'flex' : 'hidden'
-          } lg:flex flex-col h-full min-h-0 bg-white lg:border-l border-[#141413]/8`}
+        {/* DESKTOP RIGHT PANEL: COMPLETE YOUR LOOK */}
+        <div className="hidden lg:block h-full min-h-0">
+          <RecommendationsPanel
+            outfit={outfit}
+            activeArea={activeArea}
+            outfitScore={outfitScore}
+            completeLook={completeLook}
+            expandedCats={expandedCats}
+            onToggleCategory={(category) =>
+              setExpandedCats((prev) => ({ ...prev, [category]: !prev[category] }))
+            }
+            onApplyRecommendation={applyCategoryColorRecommendation}
+            onStyleMyLook={handleStyleMyLook}
+            styledFeedback={styledFeedback}
+          />
+        </div>
+
+        {/* MOBILE & TABLET LIVE SPLIT CONTROL SHEET (< 1024px) */}
+        <section
+          aria-label="Outfit Controls"
+          className="lg:hidden flex-1 min-h-0 flex flex-col bg-white border-t border-[#141413]/10"
         >
-          {/* Right Panel Header */}
-          <div className="px-4 py-3 border-b border-[#141413]/8 shrink-0">
-            <div className="flex items-baseline justify-between gap-2">
-              <h2 className="font-display text-xs font-bold uppercase tracking-[0.07em] text-[#141413]">
-                Complete Your Look
-              </h2>
-              <span className="text-[11px] text-[#6B6860] shrink-0">Palette match</span>
-            </div>
-            <p className="text-xs font-semibold text-[#141413] mt-1">
-              {completeLook.contextHeadline}
-            </p>
-            <p className="text-[11px] text-[#6B6860]">
-              Colors that work with your current outfit
-            </p>
-            <div className="mt-2 pt-2 border-t border-[#141413]/6 flex items-center justify-between text-[11px]">
-              <span className="font-semibold uppercase tracking-[0.05em] text-[#6B6860]">
-                {AREA_LABELS[activeArea]}
-              </span>
-              <span className="font-medium text-[#141413] truncate ml-2">
-                {activeItem?.isNoneOption
-                  ? 'None selected'
-                  : `${activeColor?.name ?? ''} ${activeItem?.name ?? ''}`.trim()}
-              </span>
-            </div>
-          </div>
-
-          {/* Right Panel Contextual Recommendations (Default 3 per category, internal scroll if expanded) */}
-          <div className="flex-1 min-h-0 overflow-y-auto studio-scroll px-4 py-3 space-y-3.5">
-            {completeLook.groups.map((group) => {
-              if (group.recommendations.length === 0) return null;
-              const isExpanded = Boolean(expandedCats[group.category]);
-              const visibleRecs = isExpanded
-                ? group.recommendations
-                : group.recommendations.slice(0, 3);
-              const hasMore = group.recommendations.length > 3;
-
-              return (
-                <div key={group.category} className="space-y-1.5">
-                  <div className="flex items-baseline justify-between">
-                    <h3 className="text-[11px] font-bold uppercase tracking-[0.07em] text-[#141413]">
-                      {AREA_LABELS[group.category]}
-                    </h3>
-                    {hasMore ? (
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setExpandedCats((prev) => ({
-                            ...prev,
-                            [group.category]: !prev[group.category],
-                          }))
-                        }
-                        className="text-[11px] font-medium text-[#57544D] hover:text-[#141413] hover:underline underline-offset-2 cursor-pointer"
-                      >
-                        {isExpanded ? 'Show less' : `View all (${group.recommendations.length})`}
-                      </button>
-                    ) : (
-                      <span className="text-[10px] text-[#75726B]">
-                        {group.isMissingPiece ? 'Empty' : 'Best match'}
-                      </span>
-                    )}
-                  </div>
-
-                  <div className="space-y-1">
-                    {visibleRecs.map((rec) => {
-                      const col = COLOR_MAP[rec.colorId];
-                      if (!col) return null;
-                      const targetItem = ITEM_MAP[rec.targetItemId];
-
-                      return (
-                        <button
-                          key={`${group.category}-${rec.colorId}`}
-                          type="button"
-                          onClick={() =>
-                            applyCategoryColorRecommendation(
-                              group.category,
-                              rec.targetItemId,
-                              rec.colorId,
-                            )
-                          }
-                          className={`w-full text-left rounded-lg px-2.5 py-1.5 border transition-colors flex items-center justify-between gap-2 cursor-pointer ${
-                            rec.isCurrentlyActive
-                              ? 'bg-[#141413] text-white border-[#141413]'
-                              : 'bg-[#FAF9F7] text-[#141413] border-[#141413]/8 hover:border-[#141413]/30'
-                          }`}
-                        >
-                          <div className="flex items-center gap-2 min-w-0">
-                            <span
-                              className={`w-3.5 h-3.5 rounded-full shrink-0 ${
-                                col.needsBorder ? 'border border-[#141413]/25' : ''
-                              }`}
-                              style={{ backgroundColor: col.hex }}
-                            />
-                            <span className="text-xs font-medium truncate">
-                              {col.name}
-                            </span>
-                            {(rec.willSwitchPiece || group.isMissingPiece) && targetItem && (
-                              <span
-                                className={`text-[10px] truncate ${
-                                  rec.isCurrentlyActive ? 'text-white/70' : 'text-[#75726B]'
-                                }`}
-                              >
-                                · {targetItem.name}
-                              </span>
-                            )}
-                          </div>
-
-                          <span
-                            className={`text-xs font-mono font-semibold tabular-nums shrink-0 ${
-                              rec.isCurrentlyActive ? 'text-white' : 'text-[#141413]'
-                            }`}
-                          >
-                            {rec.score}
-                          </span>
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-
-          {/* Right Panel Compact Footer */}
-          <div className="px-4 py-2.5 border-t border-[#141413]/8 shrink-0 text-[11px] text-[#6B6860] truncate">
-            {outfitScore.summary}
-          </div>
-        </aside>
-      </main>
-
-      {/* SAVED LOOKS DRAWER (Keeps 100vh workspace completely clutter-free) */}
-      {savedDrawerOpen && (
-        <div
-          className="fixed inset-0 z-50 bg-black/25 backdrop-blur-[1px] flex justify-end"
-          role="dialog"
-          aria-modal="true"
-          aria-label="Saved Looks"
-          onClick={() => setSavedDrawerOpen(false)}
-        >
-          <div
-            className="w-full max-w-sm h-full bg-white border-l border-[#141413]/10 flex flex-col shadow-xl"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="px-5 py-4 border-b border-[#141413]/8 flex items-center justify-between">
-              <div>
-                <h2 className="font-display text-sm font-bold text-[#141413]">
-                  Saved Looks
-                </h2>
-                <p className="text-[11px] text-[#6B6860] mt-0.5">
-                  {savedLooks.length} saved locally
-                </p>
-              </div>
+          {/* Mobile Tab Switcher */}
+          <div className="px-3 py-1.5 border-b border-[#141413]/8 bg-[#FAF9F7] flex items-center justify-between gap-2 shrink-0">
+            <div className="grid grid-cols-2 gap-1 bg-[#EAE7E0] p-0.5 rounded-lg flex-1 max-w-xs">
               <button
                 type="button"
-                onClick={() => setSavedDrawerOpen(false)}
-                aria-label="Close Saved Looks"
-                className="p-1.5 rounded-lg text-[#57544D] hover:text-[#141413] hover:bg-[#FAF9F7] cursor-pointer"
+                onClick={() => setMobileTab('pieces')}
+                className={`py-1.5 rounded-md text-xs font-semibold transition-colors cursor-pointer ${
+                  mobileTab === 'pieces' ? 'bg-white text-[#141413] shadow-xs' : 'text-[#57544D]'
+                }`}
               >
-                <X className="w-4 h-4" />
+                Pieces &amp; Color
+              </button>
+              <button
+                type="button"
+                onClick={() => setMobileTab('match')}
+                className={`py-1.5 rounded-md text-xs font-semibold transition-colors cursor-pointer ${
+                  mobileTab === 'match' ? 'bg-white text-[#141413] shadow-xs' : 'text-[#57544D]'
+                }`}
+              >
+                Color Match
               </button>
             </div>
 
-            <div className="flex-1 overflow-y-auto studio-scroll p-4 space-y-2">
-              {savedLooks.length === 0 ? (
-                <p className="text-xs text-[#6B6860] leading-relaxed">
-                  Click Save Look in the top bar to bookmark your favorite outfit combinations here.
-                </p>
-              ) : (
-                savedLooks.map((look) => (
-                  <div
-                    key={look.id}
-                    className="rounded-lg bg-[#FAF9F7] border border-[#141413]/8 p-3 flex items-center justify-between gap-2"
-                  >
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setOccasion(look.occasion);
-                        setOutfit(look.outfit);
-                        setSavedDrawerOpen(false);
-                      }}
-                      className="text-left min-w-0 flex-1 cursor-pointer"
-                    >
-                      <p className="text-xs font-semibold text-[#141413] truncate">
-                        {look.title}
-                      </p>
-                      <p className="text-[11px] text-[#6B6860] font-mono tabular-nums mt-0.5">
-                        Score {look.score}/100
-                      </p>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => handleDeleteSaved(look.id)}
-                      aria-label={`Delete ${look.title}`}
-                      className="p-1.5 text-[#6B6860] hover:text-[#141413] transition-colors cursor-pointer"
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                    </button>
-                  </div>
-                ))
-              )}
-            </div>
+            {/* Mobile Camera Zoom Cycle */}
+            <button
+              type="button"
+              onClick={() =>
+                setZoomView((z) => (z === 'full' ? 'upper' : z === 'upper' ? 'lower' : 'full'))
+              }
+              className="sm:hidden px-2.5 py-1 rounded-lg bg-white border border-[#141413]/12 text-[11px] font-semibold text-[#141413] cursor-pointer"
+            >
+              Zoom: {zoomView === 'full' ? 'Full' : zoomView === 'upper' ? 'Upper' : 'Lower'}
+            </button>
           </div>
-        </div>
-      )}
+
+          <div className="flex-1 min-h-0 overflow-hidden">
+            {mobileTab === 'pieces' ? (
+              <PiecesPanel
+                outfit={outfit}
+                activeArea={activeArea}
+                leftView="items"
+                activeItemColorOptions={activeItemColorOptions}
+                wornCount={activePaletteEntries.length}
+                compactMobile
+                onSetActiveArea={setActiveArea}
+                onSetLeftView={setLeftView}
+                onSelectItem={applyItemSelection}
+                onSelectColor={handleSelectColor}
+                onDragStartPiece={setDraggedArea}
+                onDragEndPiece={() => setDraggedArea(null)}
+                onResetLook={handleResetLook}
+              />
+            ) : (
+              <RecommendationsPanel
+                outfit={outfit}
+                activeArea={activeArea}
+                outfitScore={outfitScore}
+                completeLook={completeLook}
+                expandedCats={expandedCats}
+                onToggleCategory={(category) =>
+                  setExpandedCats((prev) => ({ ...prev, [category]: !prev[category] }))
+                }
+                onApplyRecommendation={applyCategoryColorRecommendation}
+                onStyleMyLook={handleStyleMyLook}
+                styledFeedback={styledFeedback}
+                compactMobile
+              />
+            )}
+          </div>
+        </section>
+      </main>
+
+      {/* SAVED LOOKS DRAWER */}
+      <SavedLooksDrawer
+        open={savedDrawerOpen}
+        savedLooks={savedLooks}
+        onClose={() => setSavedDrawerOpen(false)}
+        onLoadLook={handleLoadSavedLook}
+        onDeleteLook={handleDeleteSaved}
+      />
     </div>
   );
 }

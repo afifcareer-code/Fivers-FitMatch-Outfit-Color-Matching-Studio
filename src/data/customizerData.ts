@@ -7,9 +7,10 @@ import type {
   OutfitState,
   ResolvedOutfitAsset,
   SwatchColor,
+  ThumbFraming,
 } from '../types/customizer';
 
-export const BASE_MODEL_ASSET = '/assets/model/base-model.png';
+export const BASE_MODEL_ASSET = '/assets/model/base-model.webp';
 export const BASE_MODEL_DIMENSIONS = { width: 896, height: 1200 } as const;
 
 export const COLORS: SwatchColor[] = [
@@ -50,7 +51,7 @@ export const COLOR_MAP: Record<string, SwatchColor> = Object.fromEntries(
 );
 
 function buildAssetMap(area: OutfitArea, typeId: string, colorIds: string[]): Record<string, string> {
-  return Object.fromEntries(colorIds.map((c) => [c, `/assets/${area}/${typeId}/${c}.png`]));
+  return Object.fromEntries(colorIds.map((c) => [c, `/assets/${area}/${typeId}/${c}.webp`]));
 }
 
 export const LAYER_Z_INDEX: Record<OutfitArea, number> = {
@@ -62,6 +63,15 @@ export const LAYER_Z_INDEX: Record<OutfitArea, number> = {
   bag: 70,
 };
 
+export const DEFAULT_THUMB_VIEW: Record<OutfitArea, ThumbFraming> = {
+  head: { scale: 4.1, origin: '50% 9.5%' },
+  top: { scale: 2.2, origin: '50% 34%' },
+  bottom: { scale: 1.9, origin: '50% 68%' },
+  shoes: { scale: 3.4, origin: '50% 93%' },
+  watch: { scale: 7.0, origin: '63.8% 50.5%' },
+  bag: { scale: 2.9, origin: '33% 68%' },
+};
+
 export const CLOTHING_ITEMS: ClothingItem[] = [
   // HEAD
   {
@@ -69,6 +79,7 @@ export const CLOTHING_ITEMS: ClothingItem[] = [
     area: 'head',
     name: 'None',
     category: 'None',
+    formality: 'formal',
     supportedColors: ['black'],
     assets: {},
     placement: { position: { x: 0, y: 0 }, scale: 1, zIndex: LAYER_Z_INDEX.head },
@@ -79,6 +90,7 @@ export const CLOTHING_ITEMS: ClothingItem[] = [
     area: 'head',
     name: 'Baseball Cap',
     category: 'Cap',
+    formality: 'casual',
     supportedColors: ['black', 'navy', 'beige', 'olive', 'white', 'off-white', 'charcoal', 'grey', 'tan'],
     assets: buildAssetMap('head', 'cap', ['black', 'navy', 'beige', 'olive', 'white', 'off-white', 'charcoal', 'grey', 'tan']),
     placement: { position: { x: 0, y: 0 }, scale: 1, zIndex: LAYER_Z_INDEX.head },
@@ -88,6 +100,7 @@ export const CLOTHING_ITEMS: ClothingItem[] = [
     area: 'head',
     name: 'Ribbed Beanie',
     category: 'Beanie',
+    formality: 'casual',
     supportedColors: ['charcoal', 'black', 'camel', 'olive', 'navy', 'grey', 'sage', 'burgundy'],
     assets: buildAssetMap('head', 'beanie', ['charcoal', 'black', 'camel', 'olive', 'navy', 'grey', 'sage', 'burgundy']),
     placement: { position: { x: 0, y: 0 }, scale: 1, zIndex: LAYER_Z_INDEX.head },
@@ -99,6 +112,7 @@ export const CLOTHING_ITEMS: ClothingItem[] = [
     area: 'top',
     name: 'None',
     category: 'None',
+    formality: 'casual',
     supportedColors: ['white'],
     assets: {},
     placement: { position: { x: 0, y: 0 }, scale: 1, zIndex: LAYER_Z_INDEX.top },
@@ -109,6 +123,7 @@ export const CLOTHING_ITEMS: ClothingItem[] = [
     area: 'top',
     name: 'Basic T-Shirt',
     category: 'T-Shirt',
+    formality: 'casual',
     supportedColors: ['white', 'off-white', 'cream', 'beige', 'grey', 'charcoal', 'black', 'light-blue', 'navy', 'royal-blue', 'olive', 'sage', 'forest-green', 'burgundy', 'maroon'],
     assets: buildAssetMap('top', 'tshirt', ['white', 'off-white', 'cream', 'beige', 'grey', 'charcoal', 'black', 'light-blue', 'navy', 'royal-blue', 'olive', 'sage', 'forest-green', 'burgundy', 'maroon']),
     placement: { position: { x: 0, y: 0 }, scale: 1, zIndex: LAYER_Z_INDEX.top },
@@ -118,6 +133,7 @@ export const CLOTHING_ITEMS: ClothingItem[] = [
     area: 'top',
     name: 'Knit Polo',
     category: 'Polo',
+    formality: 'smart-casual',
     supportedColors: ['white', 'off-white', 'cream', 'navy', 'royal-blue', 'black', 'olive', 'sage', 'forest-green', 'burgundy', 'maroon'],
     assets: buildAssetMap('top', 'polo', ['white', 'off-white', 'cream', 'navy', 'royal-blue', 'black', 'olive', 'sage', 'forest-green', 'burgundy', 'maroon']),
     placement: { position: { x: 0, y: 0 }, scale: 1, zIndex: LAYER_Z_INDEX.top },
@@ -127,6 +143,7 @@ export const CLOTHING_ITEMS: ClothingItem[] = [
     area: 'top',
     name: 'Oxford Shirt',
     category: 'Shirt',
+    formality: 'formal',
     supportedColors: ['white', 'off-white', 'cream', 'beige', 'grey', 'charcoal', 'light-blue', 'navy', 'sage'],
     assets: buildAssetMap('top', 'shirt', ['white', 'off-white', 'cream', 'beige', 'grey', 'charcoal', 'light-blue', 'navy', 'sage']),
     placement: { position: { x: 0, y: 0 }, scale: 1, zIndex: LAYER_Z_INDEX.top },
@@ -136,6 +153,7 @@ export const CLOTHING_ITEMS: ClothingItem[] = [
     area: 'top',
     name: 'Utility Overshirt',
     category: 'Overshirt',
+    formality: 'smart-casual',
     supportedColors: ['olive', 'sage', 'forest-green', 'navy', 'camel', 'tan', 'charcoal', 'khaki', 'brown', 'cream'],
     assets: buildAssetMap('top', 'overshirt', ['olive', 'sage', 'forest-green', 'navy', 'camel', 'tan', 'charcoal', 'khaki', 'brown', 'cream']),
     placement: { position: { x: 0, y: 0 }, scale: 1, zIndex: LAYER_Z_INDEX.top },
@@ -145,6 +163,7 @@ export const CLOTHING_ITEMS: ClothingItem[] = [
     area: 'top',
     name: 'Structured Blazer',
     category: 'Jacket',
+    formality: 'formal',
     supportedColors: ['navy', 'charcoal', 'black', 'dark-brown', 'grey', 'olive', 'burgundy'],
     assets: buildAssetMap('top', 'jacket', ['navy', 'charcoal', 'black', 'dark-brown', 'grey', 'olive', 'burgundy']),
     placement: { position: { x: 0, y: 0 }, scale: 1, zIndex: LAYER_Z_INDEX.top },
@@ -156,6 +175,7 @@ export const CLOTHING_ITEMS: ClothingItem[] = [
     area: 'bottom',
     name: 'None',
     category: 'None',
+    formality: 'casual',
     supportedColors: ['navy'],
     assets: {},
     placement: { position: { x: 0, y: 0 }, scale: 1, zIndex: LAYER_Z_INDEX.bottom },
@@ -166,6 +186,7 @@ export const CLOTHING_ITEMS: ClothingItem[] = [
     area: 'bottom',
     name: 'Selvedge Denim',
     category: 'Jeans',
+    formality: 'casual',
     supportedColors: ['navy', 'black', 'charcoal', 'grey', 'light-blue', 'off-white'],
     assets: buildAssetMap('bottom', 'jeans', ['navy', 'black', 'charcoal', 'grey', 'light-blue', 'off-white']),
     placement: { position: { x: 0, y: 0 }, scale: 1, zIndex: LAYER_Z_INDEX.bottom },
@@ -175,6 +196,7 @@ export const CLOTHING_ITEMS: ClothingItem[] = [
     area: 'bottom',
     name: 'Tailored Chinos',
     category: 'Chinos',
+    formality: 'smart-casual',
     supportedColors: ['beige', 'khaki', 'tan', 'navy', 'charcoal', 'olive', 'sage', 'forest-green', 'cream', 'black', 'grey', 'brown'],
     assets: buildAssetMap('bottom', 'chino', ['beige', 'khaki', 'tan', 'navy', 'charcoal', 'olive', 'sage', 'forest-green', 'cream', 'black', 'grey', 'brown']),
     placement: { position: { x: 0, y: 0 }, scale: 1, zIndex: LAYER_Z_INDEX.bottom },
@@ -184,6 +206,7 @@ export const CLOTHING_ITEMS: ClothingItem[] = [
     area: 'bottom',
     name: 'Formal Trousers',
     category: 'Formal Pants',
+    formality: 'formal',
     supportedColors: ['navy', 'charcoal', 'black', 'grey', 'beige', 'khaki', 'dark-brown', 'brown'],
     assets: buildAssetMap('bottom', 'formal-pants', ['navy', 'charcoal', 'black', 'grey', 'beige', 'khaki', 'dark-brown', 'brown']),
     placement: { position: { x: 0, y: 0 }, scale: 1, zIndex: LAYER_Z_INDEX.bottom },
@@ -193,9 +216,11 @@ export const CLOTHING_ITEMS: ClothingItem[] = [
     area: 'bottom',
     name: 'Chino Shorts',
     category: 'Shorts',
+    formality: 'casual',
     supportedColors: ['beige', 'khaki', 'tan', 'navy', 'olive', 'sage', 'grey', 'charcoal', 'black'],
     assets: buildAssetMap('bottom', 'shorts', ['beige', 'khaki', 'tan', 'navy', 'olive', 'sage', 'grey', 'charcoal', 'black']),
     placement: { position: { x: 0, y: 0 }, scale: 1, zIndex: LAYER_Z_INDEX.bottom },
+    thumbView: { scale: 2.5, origin: '50% 56%' },
   },
 
   // SHOES
@@ -204,6 +229,7 @@ export const CLOTHING_ITEMS: ClothingItem[] = [
     area: 'shoes',
     name: 'None',
     category: 'None',
+    formality: 'casual',
     supportedColors: ['white'],
     assets: {},
     placement: { position: { x: 0, y: 0 }, scale: 1, zIndex: LAYER_Z_INDEX.shoes },
@@ -214,6 +240,7 @@ export const CLOTHING_ITEMS: ClothingItem[] = [
     area: 'shoes',
     name: 'Minimal Sneakers',
     category: 'Sneakers',
+    formality: 'casual',
     supportedColors: ['white', 'off-white', 'cream', 'beige', 'grey', 'black', 'navy', 'brown', 'tan'],
     assets: buildAssetMap('shoes', 'sneakers', ['white', 'off-white', 'cream', 'beige', 'grey', 'black', 'navy', 'brown', 'tan']),
     placement: { position: { x: 0, y: 0 }, scale: 1, zIndex: LAYER_Z_INDEX.shoes },
@@ -223,6 +250,7 @@ export const CLOTHING_ITEMS: ClothingItem[] = [
     area: 'shoes',
     name: 'Penny Loafers',
     category: 'Loafers',
+    formality: 'smart-casual',
     supportedColors: ['dark-brown', 'black', 'brown', 'tan', 'burgundy', 'maroon', 'camel'],
     assets: buildAssetMap('shoes', 'loafers', ['dark-brown', 'black', 'brown', 'tan', 'burgundy', 'maroon', 'camel']),
     placement: { position: { x: 0, y: 0 }, scale: 1, zIndex: LAYER_Z_INDEX.shoes },
@@ -232,6 +260,7 @@ export const CLOTHING_ITEMS: ClothingItem[] = [
     area: 'shoes',
     name: 'Leather Oxfords',
     category: 'Formal Shoes',
+    formality: 'formal',
     supportedColors: ['dark-brown', 'brown', 'black', 'tan', 'burgundy'],
     assets: buildAssetMap('shoes', 'formal-shoes', ['dark-brown', 'brown', 'black', 'tan', 'burgundy']),
     placement: { position: { x: 0, y: 0 }, scale: 1, zIndex: LAYER_Z_INDEX.shoes },
@@ -243,6 +272,7 @@ export const CLOTHING_ITEMS: ClothingItem[] = [
     area: 'watch',
     name: 'None',
     category: 'None',
+    formality: 'casual',
     supportedColors: ['black'],
     assets: {},
     placement: { position: { x: 0, y: 0 }, scale: 1, zIndex: LAYER_Z_INDEX.watch },
@@ -253,6 +283,7 @@ export const CLOTHING_ITEMS: ClothingItem[] = [
     area: 'watch',
     name: 'Steel Watch',
     category: 'Metal Watch',
+    formality: 'smart-casual',
     supportedColors: ['silver', 'grey', 'black', 'navy', 'charcoal'],
     assets: buildAssetMap('watch', 'metal-watch', ['silver', 'grey', 'black', 'navy', 'charcoal']),
     placement: { position: { x: 0, y: 0 }, scale: 1, zIndex: LAYER_Z_INDEX.watch },
@@ -262,6 +293,7 @@ export const CLOTHING_ITEMS: ClothingItem[] = [
     area: 'watch',
     name: 'Leather Strap Watch',
     category: 'Leather Watch',
+    formality: 'formal',
     supportedColors: ['dark-brown', 'brown', 'tan', 'black'],
     assets: buildAssetMap('watch', 'leather-watch', ['dark-brown', 'brown', 'tan', 'black']),
     placement: { position: { x: 0, y: 0 }, scale: 1, zIndex: LAYER_Z_INDEX.watch },
@@ -273,6 +305,7 @@ export const CLOTHING_ITEMS: ClothingItem[] = [
     area: 'bag',
     name: 'None',
     category: 'None',
+    formality: 'formal',
     supportedColors: ['black'],
     assets: {},
     placement: { position: { x: 0, y: 0 }, scale: 1, zIndex: LAYER_Z_INDEX.bag },
@@ -283,27 +316,33 @@ export const CLOTHING_ITEMS: ClothingItem[] = [
     area: 'bag',
     name: 'Minimal Backpack',
     category: 'Backpack',
+    formality: 'casual',
     supportedColors: ['black', 'charcoal', 'olive', 'forest-green', 'navy', 'grey', 'brown', 'tan'],
     assets: buildAssetMap('bag', 'backpack', ['black', 'charcoal', 'olive', 'forest-green', 'navy', 'grey', 'brown', 'tan']),
     placement: { position: { x: 0, y: 0 }, scale: 1, zIndex: 65 },
+    thumbView: { scale: 2.75, origin: '50% 30%' },
   },
   {
     id: 'tote',
     area: 'bag',
     name: 'Canvas Tote',
     category: 'Tote Bag',
+    formality: 'casual',
     supportedColors: ['beige', 'cream', 'off-white', 'tan', 'black', 'olive', 'sage', 'navy'],
     assets: buildAssetMap('bag', 'tote', ['beige', 'cream', 'off-white', 'tan', 'black', 'olive', 'sage', 'navy']),
     placement: { position: { x: 0, y: 0 }, scale: 1, zIndex: LAYER_Z_INDEX.bag },
+    thumbView: { scale: 2.7, origin: '33% 71%' },
   },
   {
     id: 'briefcase',
     area: 'bag',
     name: 'Leather Briefcase',
     category: 'Briefcase',
+    formality: 'formal',
     supportedColors: ['dark-brown', 'black', 'brown', 'tan', 'camel'],
     assets: buildAssetMap('bag', 'briefcase', ['dark-brown', 'black', 'brown', 'tan', 'camel']),
     placement: { position: { x: 0, y: 0 }, scale: 1, zIndex: LAYER_Z_INDEX.bag },
+    thumbView: { scale: 3.1, origin: '33% 65%' },
   },
 ];
 
@@ -319,6 +358,10 @@ export const AREA_ITEMS_MAP: Record<OutfitArea, ClothingItem[]> = {
   watch: CLOTHING_ITEMS.filter((i) => i.area === 'watch' && !i.isNoneOption),
   bag: CLOTHING_ITEMS.filter((i) => i.area === 'bag' && !i.isNoneOption),
 };
+
+export function getThumbView(item: ClothingItem | undefined, area: OutfitArea): ThumbFraming {
+  return item?.thumbView ?? DEFAULT_THUMB_VIEW[area];
+}
 
 export function getAssetUrl(itemId: string, colorId: string): string | null {
   const item = ITEM_MAP[itemId];
@@ -362,6 +405,7 @@ export const OCCASIONS: OccasionConfig[] = [
     id: 'Office',
     name: 'Office',
     tagline: 'Sharp tailoring, disciplined neutrals, professional poise.',
+    idealFormality: ['formal', 'smart-casual'],
     preferredColors: ['white', 'navy', 'charcoal', 'grey', 'black', 'dark-brown', 'light-blue'],
     defaultOutfit: {
       head: { itemId: 'no-headwear', colorId: 'black' },
@@ -376,6 +420,7 @@ export const OCCASIONS: OccasionConfig[] = [
     id: 'Daily',
     name: 'Daily',
     tagline: 'Effortless everyday styling with comfortable clean lines.',
+    idealFormality: ['casual', 'smart-casual'],
     preferredColors: ['white', 'beige', 'navy', 'black', 'olive', 'grey'],
     defaultOutfit: {
       head: { itemId: 'cap', colorId: 'black' },
@@ -390,6 +435,7 @@ export const OCCASIONS: OccasionConfig[] = [
     id: 'Sport',
     name: 'Sport',
     tagline: 'Breathable silhouettes and high-contrast athletic tones.',
+    idealFormality: ['casual', 'smart-casual'],
     preferredColors: ['black', 'white', 'grey', 'navy', 'olive'],
     defaultOutfit: {
       head: { itemId: 'cap', colorId: 'navy' },
@@ -404,6 +450,7 @@ export const OCCASIONS: OccasionConfig[] = [
     id: 'Weekend',
     name: 'Weekend',
     tagline: 'Relaxed earth tones in olive, cream, and textured cotton.',
+    idealFormality: ['casual', 'smart-casual'],
     preferredColors: ['cream', 'beige', 'olive', 'navy', 'white', 'brown'],
     defaultOutfit: {
       head: { itemId: 'beanie', colorId: 'charcoal' },
@@ -418,6 +465,7 @@ export const OCCASIONS: OccasionConfig[] = [
     id: 'Travel',
     name: 'Travel',
     tagline: 'Wrinkle-resistant tones that mix effortlessly on the go.',
+    idealFormality: ['casual', 'smart-casual'],
     preferredColors: ['charcoal', 'grey', 'navy', 'olive', 'beige', 'white'],
     defaultOutfit: {
       head: { itemId: 'beanie', colorId: 'charcoal' },
@@ -432,11 +480,12 @@ export const OCCASIONS: OccasionConfig[] = [
     id: 'Special',
     name: 'Special',
     tagline: 'Sophisticated evening layering and structured blazers.',
-    preferredColors: ['black', 'charcoal', 'white', 'burgundy', 'dark-brown'],
+    idealFormality: ['formal', 'smart-casual'],
+    preferredColors: ['black', 'charcoal', 'white', 'burgundy', 'dark-brown', 'navy'],
     defaultOutfit: {
       head: { itemId: 'no-headwear', colorId: 'black' },
       top: { itemId: 'jacket', colorId: 'navy' },
-      bottom: { itemId: 'jeans', colorId: 'charcoal' },
+      bottom: { itemId: 'formal-pants', colorId: 'charcoal' },
       shoes: { itemId: 'formal-shoes', colorId: 'dark-brown' },
       watch: { itemId: 'metal-watch', colorId: 'silver' },
       bag: { itemId: 'no-bag', colorId: 'black' },
@@ -447,3 +496,51 @@ export const OCCASIONS: OccasionConfig[] = [
 export const OCCASION_MAP: Record<OccasionTheme, OccasionConfig> = Object.fromEntries(
   OCCASIONS.map((occ) => [occ.id, occ]),
 ) as Record<OccasionTheme, OccasionConfig>;
+
+const VALID_AREAS: OutfitArea[] = ['head', 'top', 'bottom', 'shoes', 'watch', 'bag'];
+
+export function serializeOutfitToQuery(occasion: OccasionTheme, outfit: OutfitState): string {
+  const params = new URLSearchParams();
+  params.set('occ', occasion);
+  for (const area of VALID_AREAS) {
+    const slot = outfit[area];
+    params.set(area, `${slot.itemId}:${slot.colorId}`);
+  }
+  return `?${params.toString()}`;
+}
+
+export function parseOutfitFromQuery(
+  search: string,
+): { occasion: OccasionTheme; outfit: OutfitState } | null {
+  const params = new URLSearchParams(search);
+  const rawOcc = params.get('occ') as OccasionTheme | null;
+  if (!rawOcc || !(rawOcc in OCCASION_MAP)) return null;
+
+  const base = OCCASION_MAP[rawOcc].defaultOutfit;
+  const outfit: OutfitState = {
+    head: { ...base.head },
+    top: { ...base.top },
+    bottom: { ...base.bottom },
+    shoes: { ...base.shoes },
+    watch: { ...base.watch },
+    bag: { ...base.bag },
+  };
+
+  let parsedAny = false;
+  for (const area of VALID_AREAS) {
+    const val = params.get(area);
+    if (!val) continue;
+    const [itemId, colorId] = val.split(':');
+    const item = itemId ? ITEM_MAP[itemId] : undefined;
+    if (item && item.area === area) {
+      const validColor =
+        colorId && item.supportedColors.includes(colorId)
+          ? colorId
+          : item.supportedColors[0];
+      outfit[area] = { itemId: item.id, colorId: validColor };
+      parsedAny = true;
+    }
+  }
+
+  return parsedAny ? { occasion: rawOcc, outfit } : null;
+}
