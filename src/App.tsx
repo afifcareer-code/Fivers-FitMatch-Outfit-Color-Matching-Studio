@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Bookmark,
+  Box,
   Check,
   Download,
   FolderHeart,
@@ -40,6 +41,8 @@ import { AREA_LABELS, AREA_LIST, PiecesPanel } from './components/PiecesPanel';
 import { RecommendationsPanel } from './components/RecommendationsPanel';
 import { SavedLooksDrawer } from './components/SavedLooksDrawer';
 import { exportOutfitLookCard } from './utils/exportLookCard';
+
+const Model3DCanvas = lazy(() => import('./components/Model3DCanvas'));
 
 const SAVED_KEY = 'fitmatch_custom_looks_v4';
 const MAX_HISTORY = 30;
@@ -86,6 +89,7 @@ export default function App() {
   const [mobileTab, setMobileTab] = useState<'pieces' | 'match'>('pieces');
   const [mobileStageExpanded, setMobileStageExpanded] = useState(false);
   const [zoomView, setZoomView] = useState<StudioZoomView>('full');
+  const [viewMode, setViewMode] = useState<'2d' | '3d'>('2d');
 
   const [expandedCats, setExpandedCats] = useState<Partial<Record<OutfitArea, boolean>>>({});
   const [savedDrawerOpen, setSavedDrawerOpen] = useState(false);
@@ -589,8 +593,46 @@ export default function App() {
               </p>
             </div>
 
-            {/* Camera Framing Controls (Full / Upper / Lower) + Mobile Expand Toggle */}
-            <div className="flex items-center gap-2 shrink-0">
+            {/* Studio Mode (2D / 3D 360°) + Camera Framing Controls + Mobile Expand Toggle */}
+            <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+              <div
+                role="group"
+                aria-label="Studio view mode"
+                className={`inline-flex items-center p-0.5 rounded-lg border text-[10px] font-semibold backdrop-blur-sm ${
+                  studioTheme.isDark
+                    ? 'bg-black/30 border-white/15 text-white/75'
+                    : 'bg-white/60 border-[#141413]/10 text-[#57544D]'
+                }`}
+              >
+                <button
+                  type="button"
+                  onClick={() => setViewMode('2d')}
+                  className={`px-2 py-0.5 rounded-md transition-colors cursor-pointer ${
+                    viewMode === '2d'
+                      ? studioTheme.isDark
+                        ? 'bg-white text-[#141413]'
+                        : 'bg-[#141413] text-white'
+                      : 'hover:opacity-80'
+                  }`}
+                >
+                  2D
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setViewMode('3d')}
+                  className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md transition-colors cursor-pointer ${
+                    viewMode === '3d'
+                      ? studioTheme.isDark
+                        ? 'bg-white text-[#141413]'
+                        : 'bg-[#141413] text-white'
+                      : 'hover:opacity-80'
+                  }`}
+                >
+                  <Box className="w-3 h-3" />
+                  3D 360°
+                </button>
+              </div>
+
               <div
                 role="group"
                 aria-label="Camera zoom"
@@ -669,16 +711,33 @@ export default function App() {
 
           {/* Model Hero Stage */}
           <div className="flex-1 min-h-0 w-full relative">
-            <ModelCanvas
-              occasion={occasion}
-              outfit={outfit}
-              activeArea={activeArea}
-              zoomView={zoomView}
-              onSelectArea={handleSelectAreaFromCanvas}
-              onDropPiece={handleDropPiece}
-              draggedArea={draggedArea}
-              dropWarning={dropWarning}
-            />
+            {viewMode === '3d' ? (
+              <Suspense
+                fallback={
+                  <div className="w-full h-full flex items-center justify-center text-xs font-medium text-[#57544D]">
+                    Loading 3D 360° Studio...
+                  </div>
+                }
+              >
+                <Model3DCanvas
+                  occasion={occasion}
+                  outfit={outfit}
+                  zoomView={zoomView}
+                  onSelectArea={handleSelectAreaFromCanvas}
+                />
+              </Suspense>
+            ) : (
+              <ModelCanvas
+                occasion={occasion}
+                outfit={outfit}
+                activeArea={activeArea}
+                zoomView={zoomView}
+                onSelectArea={handleSelectAreaFromCanvas}
+                onDropPiece={handleDropPiece}
+                draggedArea={draggedArea}
+                dropWarning={dropWarning}
+              />
+            )}
           </div>
 
           {/* Bottom Studio Bar: YOUR PALETTE + Style My Look */}
