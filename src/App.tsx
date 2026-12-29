@@ -440,92 +440,110 @@ export default function App() {
           </div>
         </div>
 
-        {/* Utility Actions (Undo/Redo, Share, Export, Saved, Save) */}
-        <div className="flex items-center gap-0.5 sm:gap-1.5 shrink-0">
-          <button
-            type="button"
-            onClick={handleUndo}
-            disabled={historyPast.length === 0}
-            title="Undo (Ctrl+Z)"
-            aria-label="Undo last outfit change"
-            className="p-1.5 rounded-lg text-[#57544D] hover:text-[#141413] hover:bg-[#141413]/6 disabled:opacity-30 disabled:pointer-events-none transition-colors cursor-pointer"
-          >
-            <Undo2 className="w-3.5 h-3.5" />
-          </button>
-          <button
-            type="button"
-            onClick={handleRedo}
-            disabled={historyFuture.length === 0}
-            title="Redo (Ctrl+Shift+Z)"
-            aria-label="Redo outfit change"
-            className="p-1.5 rounded-lg text-[#57544D] hover:text-[#141413] hover:bg-[#141413]/6 disabled:opacity-30 disabled:pointer-events-none transition-colors cursor-pointer"
-          >
-            <Redo2 className="w-3.5 h-3.5" />
-          </button>
+        {/* Right Header Actions: Overview nav vs Studio toolbar */}
+        {pageMode === 'overview' ? (
+          <div className="flex items-center gap-3 sm:gap-5 shrink-0">
+            <nav className="hidden md:flex items-center gap-5 text-xs font-semibold text-[#57544D]">
+              <a href="#fitmatch-workflow" className="hover:text-[#141413] transition-colors">
+                Cara Kerja
+              </a>
+            </nav>
+            <button
+              type="button"
+              onClick={() => setPageMode('studio')}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-[#141413] text-white hover:bg-[#2B2B29] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <Wand2 className="w-3.5 h-3.5" />
+              <span>Buka Studio</span>
+            </button>
+          </div>
+        ) : (
+          <div className="flex items-center gap-0.5 sm:gap-1.5 shrink-0">
+            <button
+              type="button"
+              onClick={handleUndo}
+              disabled={historyPast.length === 0}
+              title="Undo (Ctrl+Z)"
+              aria-label="Undo last outfit change"
+              className="p-1.5 rounded-lg text-[#57544D] hover:text-[#141413] hover:bg-[#141413]/6 disabled:opacity-30 disabled:pointer-events-none transition-colors cursor-pointer"
+            >
+              <Undo2 className="w-3.5 h-3.5" />
+            </button>
+            <button
+              type="button"
+              onClick={handleRedo}
+              disabled={historyFuture.length === 0}
+              title="Redo (Ctrl+Shift+Z)"
+              aria-label="Redo outfit change"
+              className="p-1.5 rounded-lg text-[#57544D] hover:text-[#141413] hover:bg-[#141413]/6 disabled:opacity-30 disabled:pointer-events-none transition-colors cursor-pointer"
+            >
+              <Redo2 className="w-3.5 h-3.5" />
+            </button>
 
-          <div className="w-px h-4 bg-[#141413]/10 mx-0.5 hidden sm:block" />
+            <div className="w-px h-4 bg-[#141413]/10 mx-0.5 hidden sm:block" />
 
-          <button
-            type="button"
-            onClick={handleShareLook}
-            title="Copy shareable look link"
-            aria-label="Copy shareable link"
-            className="inline-flex items-center gap-1 p-1.5 sm:px-2 rounded-lg text-xs font-medium text-[#57544D] hover:text-[#141413] hover:bg-[#141413]/6 transition-colors cursor-pointer"
-          >
-            {shareFeedback ? (
-              <Check className="w-3.5 h-3.5 text-emerald-700" />
-            ) : (
-              <Share2 className="w-3.5 h-3.5" />
-            )}
-            <span className="hidden md:inline">{shareFeedback ? 'Copied' : 'Share'}</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={handleExportCard}
-            disabled={exporting}
-            title="Download Look Card PNG"
-            aria-label="Download Look Card PNG"
-            className="inline-flex items-center gap-1 p-1.5 sm:px-2 rounded-lg text-xs font-medium text-[#57544D] hover:text-[#141413] hover:bg-[#141413]/6 disabled:opacity-50 transition-colors cursor-pointer"
-          >
-            <Download className="w-3.5 h-3.5" />
-            <span className="hidden md:inline">{exporting ? 'Saving...' : 'Export'}</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setSavedDrawerOpen(true)}
-            aria-label="Open Saved Looks"
-            className="inline-flex items-center gap-1 p-1.5 sm:px-2 rounded-lg text-xs font-medium text-[#57544D] hover:text-[#141413] hover:bg-[#141413]/6 transition-colors cursor-pointer"
-          >
-            <FolderHeart className="w-3.5 h-3.5" />
-            <span className="hidden sm:inline">Saved</span>
-            {savedLooks.length > 0 && (
-              <span className="px-1.5 py-0.2 rounded-full bg-[#141413]/10 text-[10px] font-mono font-semibold text-[#141413]">
-                {savedLooks.length}
-              </span>
-            )}
-          </button>
-
-          <button
-            type="button"
-            onClick={handleSaveLook}
-            className="inline-flex items-center gap-1 px-2.5 sm:px-3 py-1.5 rounded-lg text-xs font-semibold bg-[#141413] text-white hover:bg-[#2B2B29] transition-colors whitespace-nowrap shrink-0 cursor-pointer ml-0.5"
-          >
-            <Bookmark className="w-3.5 h-3.5" />
-            <span>
-              {savedFeedback === 'saved' ? (
-                'Saved'
-              ) : savedFeedback === 'duplicate' ? (
-                'Saved'
+            <button
+              type="button"
+              onClick={handleShareLook}
+              title="Copy shareable look link"
+              aria-label="Copy shareable link"
+              className="inline-flex items-center gap-1 p-1.5 sm:px-2 rounded-lg text-xs font-medium text-[#57544D] hover:text-[#141413] hover:bg-[#141413]/6 transition-colors cursor-pointer"
+            >
+              {shareFeedback ? (
+                <Check className="w-3.5 h-3.5 text-emerald-700" />
               ) : (
-                <>
-                  Save<span className="hidden sm:inline"> Look</span>
-                </>
+                <Share2 className="w-3.5 h-3.5" />
               )}
-            </span>
-          </button>
-        </div>
+              <span className="hidden md:inline">{shareFeedback ? 'Copied' : 'Share'}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={handleExportCard}
+              disabled={exporting}
+              title="Download Look Card PNG"
+              aria-label="Download Look Card PNG"
+              className="inline-flex items-center gap-1 p-1.5 sm:px-2 rounded-lg text-xs font-medium text-[#57544D] hover:text-[#141413] hover:bg-[#141413]/6 disabled:opacity-50 transition-colors cursor-pointer"
+            >
+              <Download className="w-3.5 h-3.5" />
+              <span className="hidden md:inline">{exporting ? 'Saving...' : 'Export'}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setSavedDrawerOpen(true)}
+              aria-label="Open Saved Looks"
+              className="inline-flex items-center gap-1 p-1.5 sm:px-2 rounded-lg text-xs font-medium text-[#57544D] hover:text-[#141413] hover:bg-[#141413]/6 transition-colors cursor-pointer"
+            >
+              <FolderHeart className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">Saved</span>
+              {savedLooks.length > 0 && (
+                <span className="px-1.5 py-0.2 rounded-full bg-[#141413]/10 text-[10px] font-mono font-semibold text-[#141413]">
+                  {savedLooks.length}
+                </span>
+              )}
+            </button>
+
+            <button
+              type="button"
+              onClick={handleSaveLook}
+              className="inline-flex items-center gap-1 px-2.5 sm:px-3 py-1.5 rounded-lg text-xs font-semibold bg-[#141413] text-white hover:bg-[#2B2B29] transition-colors whitespace-nowrap shrink-0 cursor-pointer ml-0.5"
+            >
+              <Bookmark className="w-3.5 h-3.5" />
+              <span>
+                {savedFeedback === 'saved' ? (
+                  'Saved'
+                ) : savedFeedback === 'duplicate' ? (
+                  'Saved'
+                ) : (
+                  <>
+                    Save<span className="hidden sm:inline"> Look</span>
+                  </>
+                )}
+              </span>
+            </button>
+          </div>
+        )}
       </header>
 
       {pageMode === 'overview' ? (
