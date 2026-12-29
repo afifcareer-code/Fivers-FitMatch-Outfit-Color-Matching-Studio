@@ -588,8 +588,11 @@ def extract_all_masters():
         ankle_bg = ankle_corridor & (p_chroma[y0:y1, x0:x1] < 15.0) & ((p_dist[y0:y1, x0:x1] < 44.0) | (p_lum > 120))
         out = sub_mask.copy()
         out[bg_gap | ankle_bg] = 0
-        # Only reject outer floor shadow well outside trouser cuff width (x < 354 or x > 542)
-        outer_floor = (ys >= 975) & ((xs < 354) | (xs > 542)) & (p_chroma[y0:y1, x0:x1] < 14.0)
+        # Reject outer floor shadow outside trouser leg width (studio floor is bright & achromatic)
+        outer_floor = (
+            ((ys >= 975) & ((xs < 354) | (xs > 542)) & (p_chroma[y0:y1, x0:x1] < 14.0))
+            | ((ys >= 880) & ((xs < 362) | (xs > 534)) & (p_chroma[y0:y1, x0:x1] < 10.0) & (p_lum > 162))
+        )
         out[outer_floor] = 0
         return out
 
@@ -869,7 +872,7 @@ def extract_all_masters():
     fp_sub = keep_largest_components(fp_sub, min_area=5000, max_keep=1)
     fp_sub[hands_zone_fp & off_skin[roi_fp]] = 0
     fp_mask[roi_fp] = fp_sub
-    fp_mask, fp_rgb = seal_base_peek(fp_mask, office, 516, 760, 340, 558, radius=5, exclude_mask=base_hands_excl)
+    fp_mask, fp_rgb = seal_base_peek(fp_mask, office, 516, 920, 340, 558, radius=5, exclude_mask=base_hands_excl)
     formal_pants_rgba = smooth_and_defringe(fp_rgb, fp_mask, erode_px=0, feather_sigma=0.75, defringe_radius=3)
     masters[("bottom", "formal-pants")] = formal_pants_rgba
 
@@ -952,6 +955,8 @@ def extract_all_masters():
 
         sub = (is_shoe.astype(np.uint8) * 255)
         sub = cv2.morphologyEx(sub, cv2.MORPH_CLOSE, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (7, 7)))
+        sub = cv2.morphologyEx(sub, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (3, 3)))
+        sub = (ndimage.binary_fill_holes(sub > 127).astype(np.uint8) * 255)
         sub = keep_largest_components(sub, min_area=500, max_keep=2)
 
         full_mask = np.zeros((H, W), dtype=np.uint8)
@@ -1004,13 +1009,14 @@ def extract_all_masters():
     bf_r = office[roi_bf][:, :, 0].astype(np.float32)
     bf_b = office[roi_bf][:, :, 2].astype(np.float32)
     bf_warm = (bf_r - bf_b) > 18
+    bf_lum = off_lum[roi_bf]
     ys_bf = np.arange(632, 918)[:, None]
     xs_bf = np.arange(250, 366)[None, :]
-    # Clean finger grip over handle top & reject stray shadow pixels between hand and right thigh (x > 340 above y=735)
+    # Clean finger grip over handle top & reject stray shadow pixels between hand and right thigh (x > 340 above y=714)
     hand_grip = (ys_bf < 712) & (xs_bf > 292) & off_skin[roi_bf]
-    right_stray = (ys_bf < 735) & (xs_bf > 340)
-    trouser_touch = (xs_bf > 346) & (~bf_warm)
-    is_bf = bf_fg & (~hand_grip) & (~right_stray) & (~trouser_touch) & (bf_warm | (ys_bf > 715))
+    right_stray = (ys_bf < 714) & (xs_bf > 340)
+    trouser_touch = (xs_bf > 356) & (~bf_warm)
+    is_bf = bf_fg & (~hand_grip) & (~right_stray) & (~trouser_touch) & ((bf_warm & (bf_lum < 165)) | (ys_bf >= 715))
     bf_sub = (is_bf.astype(np.uint8) * 255)
     bf_sub = cv2.morphologyEx(bf_sub, cv2.MORPH_CLOSE, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5)))
     bf_sub = cv2.morphologyEx(bf_sub, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (3, 3)))
