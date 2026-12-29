@@ -96,6 +96,32 @@ def align_to_base(plate: np.ndarray, base: np.ndarray, max_shift: float = 2.5) -
     return plate
 
 
+def load_ai_matte(key: str, raw_plate: np.ndarray, base: np.ndarray, max_shift: float = 2.5) -> np.ndarray | None:
+    """Loads precomputed IS-Net AI alpha matte (0..255) and aligns it with the exact ECC warp as the plate."""
+    matte_path = os.path.join(ROOT, "scripts", "ai_mattes", f"{key}_alpha.png")
+    if not os.path.exists(matte_path):
+        return None
+    matte = np.array(Image.open(matte_path).convert("L"))
+    if key == "base":
+        return matte
+    roi = (slice(130, 215), slice(405, 490))
+    base_g = cv2.cvtColor(base[roi], cv2.COLOR_RGB2GRAY).astype(np.float32)
+    plate_g = cv2.cvtColor(raw_plate[roi], cv2.COLOR_RGB2GRAY).astype(np.float32)
+    warp = np.eye(2, 3, dtype=np.float32)
+    try:
+        cc, warp = cv2.findTransformECC(
+            base_g, plate_g, warp, cv2.MOTION_TRANSLATION,
+            criteria=(cv2.TERM_CRITERIA_EPS | cv2.TERM_CRITERIA_COUNT, 80, 1e-4),
+        )
+        dx, dy = float(warp[0, 2]), float(warp[1, 2])
+        if cc > 0.85 and abs(dx) <= max_shift and abs(dy) <= max_shift:
+            M = np.array([[1.0, 0.0, -dx], [0.0, 1.0, -dy]], dtype=np.float32)
+            return cv2.warpAffine(matte, M, (W, H), flags=cv2.INTER_LINEAR, borderMode=cv2.BORDER_CONSTANT, borderValue=0)
+    except cv2.error:
+        pass
+    return matte
+
+
 def fit_cyclorama_bg(rgb: np.ndarray) -> np.ndarray:
     """Fits a smooth quadratic background studio gradient per row using clean left & right margins."""
     xs = np.array([30, 90, 155, 740, 805, 865], dtype=np.float64)
@@ -498,14 +524,27 @@ def cyclorama_outer_fg(rgb: np.ndarray, bg_thresh: float = 10.5, chroma_thresh: 
 def extract_all_masters():
     print("1/4 Loading and sub-pixel aligning studio plates...")
     base = load_rgb("base_mannequin_body_1796870432985.jpg")
-    office = align_to_base(load_rgb("plate_office_tailored_1796870432295.jpg"), base)
-    smart = align_to_base(load_rgb("plate_smart_jacket_jeans_1796870433278.jpg"), base)
-    casual = align_to_base(load_rgb("plate_casual_cap_shorts_1796870434055.jpg"), base)
-    weekend = align_to_base(load_rgb("plate_weekend_overshirt_beanie_1796870434070.jpg"), base)
-    polo = align_to_base(load_rgb("plate_polo_knit_1796870436714.jpg"), base)
+    raw_office = load_rgb("plate_office_tailored_1796870432295.jpg")
+    raw_smart = load_rgb("plate_smart_jacket_jeans_1796870433278.jpg")
+    raw_casual = load_rgb("plate_casual_cap_shorts_1796870434055.jpg")
+    raw_weekend = load_rgb("plate_weekend_overshirt_beanie_1796870434070.jpg")
+    raw_polo = load_rgb("plate_polo_knit_1796870436714.jpg")
 
-    print("2/4 Running body-locked GrabCut + cyclorama segmentation on all 6 plates...")
-    fg_base = segment_full_person_grabcut(base)
+    office = align_to_base(raw_office, base)
+    smart = align_to_base(raw_smart, base)
+    casual = align_to_base(raw_casual, base)
+    weekend = align_to_base(raw_weekend, base)
+    polo = align_to_base(raw_polo, base)
+
+    ai_base = load_ai_matte("base", base, base)
+    ai_office = load_ai_matte("office", raw_office, base)
+    ai_smart = load_ai_matte("smart", raw_smart, base)
+    ai_casual = load_ai_matte("casual", raw_casual, base)
+    ai_weekend = load_ai_matte("weekend", raw_weekend, base)
+    ai_polo = load_ai_matte("polo", raw_polo, base)
+
+    print("2/4 Running AI alpha-matte + body-locked segmentation on all 6 plates...")
+    fg_base = np.where(ai_base > 120, 255, 0).astype(np.uint8) if ai_base is not None else segment_full_person_grabcut(base)
 
     # Base model cleanup: below y=940, bare model has ONLY warm-skin calves/ankles/feet (zero grey floor puddle!)
     base_skin = skin_mask_rgb(base)
@@ -539,8 +578,11 @@ def extract_all_masters():
 
     base_model_rgba = smooth_and_defringe(base, fg_base_clean, erode_px=1, feather_sigma=0.75, defringe_radius=3)
 
-    # Combine body-locked GrabCut with outer cyclorama flood-fill so neutral-grey blazers/trousers stay 100% solid
-    def build_plate_fg(plate: np.ndarray, extra_fg_box=None, bg_thresh: float = 10.5) -> np.ndarray:
+    # Use AI alpha matte when available; fallback to body-locked GrabCut + outer cyclorama flood-fill
+    def build_plate_fg(plate: np.ndarray, extra_fg_box=None, bg_thresh: float = 10.5, ai_alpha: np.ndarray | None = None) -> np.ndarray:
+        if ai_alpha is not None:
+            ai_fg = np.where(ai_alpha > 120, 255, 0).astype(np.uint8)
+            return keep_largest_components(ai_fg, min_area=1200)
         gc_fg = segment_full_person_grabcut(plate, extra_fg_box=extra_fg_box, body_lock_mask=fg_base_clean)
         outer_fg = cyclorama_outer_fg(plate, bg_thresh=bg_thresh, chroma_thresh=11.0)
         corridor = np.zeros((H, W), dtype=bool)
@@ -551,11 +593,11 @@ def extract_all_masters():
         combined = np.where((gc_fg > 127) | ((outer_fg > 127) & corridor), 255, 0).astype(np.uint8)
         return keep_largest_components(combined, min_area=1200)
 
-    fg_office = build_plate_fg(office, extra_fg_box=(250, 620, 375, 920), bg_thresh=10.5)
-    fg_smart = build_plate_fg(smart, bg_thresh=11.0)
-    fg_casual = build_plate_fg(casual, extra_fg_box=(230, 620, 390, 1015), bg_thresh=10.5)
-    fg_weekend = build_plate_fg(weekend, bg_thresh=10.5)
-    fg_polo = build_plate_fg(polo, bg_thresh=10.5)
+    fg_office = build_plate_fg(office, extra_fg_box=(250, 620, 375, 920), bg_thresh=10.5, ai_alpha=ai_office)
+    fg_smart = build_plate_fg(smart, bg_thresh=11.0, ai_alpha=ai_smart)
+    fg_casual = build_plate_fg(casual, extra_fg_box=(230, 620, 390, 1015), bg_thresh=10.5, ai_alpha=ai_casual)
+    fg_weekend = build_plate_fg(weekend, bg_thresh=10.5, ai_alpha=ai_weekend)
+    fg_polo = build_plate_fg(polo, bg_thresh=10.5, ai_alpha=ai_polo)
 
     # Foot cover mask (dilated so shoes completely cover bare toes!)
     foot_cover = np.zeros((H, W), dtype=bool)
@@ -890,7 +932,7 @@ def extract_all_masters():
     ch_sub = cv2.morphologyEx(ch_sub, cv2.MORPH_CLOSE, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (7, 7)))
     ch_sub = keep_largest_components(ch_sub, min_area=5000, max_keep=1)
     ch_mask[roi_ch] = ch_sub
-    ch_mask, ch_rgb = seal_base_peek(ch_mask, weekend, 620, 760, 340, 558, radius=5, exclude_mask=base_hands_excl)
+    ch_mask, ch_rgb = seal_base_peek(ch_mask, weekend, 620, 940, 340, 558, radius=5, exclude_mask=base_hands_excl)
     chino_raw_rgba = smooth_and_defringe(ch_rgb, ch_mask, erode_px=0, feather_sigma=0.75, defringe_radius=3)
     masters[("bottom", "chino")] = synthesize_waistband_on_bottom(chino_raw_rgba, formal_pants_rgba, real_start_y=624, blend_height=22)
 
@@ -909,7 +951,7 @@ def extract_all_masters():
     jn_sub = cv2.morphologyEx(jn_sub, cv2.MORPH_CLOSE, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (7, 7)))
     jn_sub = keep_largest_components(jn_sub, min_area=5000, max_keep=1)
     jn_mask[roi_jn] = jn_sub
-    jn_mask, jn_rgb = seal_base_peek(jn_mask, smart, 636, 760, 340, 558, radius=5, exclude_mask=base_hands_excl)
+    jn_mask, jn_rgb = seal_base_peek(jn_mask, smart, 636, 940, 340, 558, radius=5, exclude_mask=base_hands_excl)
     jeans_raw_rgba = smooth_and_defringe(jn_rgb, jn_mask, erode_px=0, feather_sigma=0.75, defringe_radius=3)
     masters[("bottom", "jeans")] = synthesize_waistband_on_bottom(jeans_raw_rgba, formal_pants_rgba, real_start_y=638, blend_height=24)
 

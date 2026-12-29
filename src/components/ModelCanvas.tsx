@@ -243,6 +243,11 @@ export const ModelCanvas: React.FC<ModelCanvasProps> = ({
   };
 
   const visibleLayersCount = orderedLayers.length;
+  const hasHeadwear = outfit.head.itemId !== 'none';
+  const hasTop = outfit.top.itemId !== 'none';
+  const hasBottom = outfit.bottom.itemId !== 'none';
+  const hasWatch = outfit.watch.itemId !== 'none';
+  const hasCollaredTop = ['polo', 'shirt', 'overshirt', 'jacket'].includes(outfit.top.itemId);
 
   return (
     <div className="relative w-full h-full flex items-center justify-center select-none overflow-hidden">
@@ -315,6 +320,68 @@ export const ModelCanvas: React.FC<ModelCanvasProps> = ({
             <p className="font-medium">Studio Base Unavailable</p>
             <p className="mt-1">Check /assets/model/base-model.webp</p>
           </div>
+        )}
+
+        {/* Anatomical Ambient Occlusion (Contact Shadows) between garment layers */}
+        {hasTop && hasBottom && (
+          <div
+            aria-hidden="true"
+            className="absolute pointer-events-none transition-opacity duration-300"
+            style={{
+              left: '37.5%',
+              top: '45.8%',
+              width: '25%',
+              height: '2.2%',
+              background: 'radial-gradient(ellipse at center, rgba(16, 14, 12, 0.22) 0%, transparent 72%)',
+              filter: 'blur(3px)',
+              zIndex: 25,
+            }}
+          />
+        )}
+        {hasCollaredTop && (
+          <div
+            aria-hidden="true"
+            className="absolute pointer-events-none transition-opacity duration-300"
+            style={{
+              left: '43.5%',
+              top: '17.4%',
+              width: '13%',
+              height: '2.4%',
+              background: 'radial-gradient(ellipse at center, rgba(18, 15, 12, 0.16) 0%, transparent 75%)',
+              filter: 'blur(3px)',
+              zIndex: 28,
+            }}
+          />
+        )}
+        {hasWatch && (
+          <div
+            aria-hidden="true"
+            className="absolute pointer-events-none transition-opacity duration-300"
+            style={{
+              left: '61.2%',
+              top: '49.9%',
+              width: '4.4%',
+              height: '1.6%',
+              background: 'radial-gradient(ellipse at center, rgba(16, 14, 12, 0.24) 0%, transparent 75%)',
+              filter: 'blur(2px)',
+              zIndex: 48,
+            }}
+          />
+        )}
+        {hasHeadwear && (
+          <div
+            aria-hidden="true"
+            className="absolute pointer-events-none transition-opacity duration-300"
+            style={{
+              left: '43.5%',
+              top: '9.9%',
+              width: '13%',
+              height: '2.1%',
+              background: 'radial-gradient(ellipse at center, rgba(16, 14, 12, 0.24) 0%, transparent 75%)',
+              filter: 'blur(2.5px)',
+              zIndex: 55,
+            }}
+          />
         )}
 
         {/* Layers 2..7: Photorealistic Anti-Aliased WebP Garment Layers */}
