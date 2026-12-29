@@ -13,6 +13,7 @@ import {
   Undo2,
   Wand2,
 } from 'lucide-react';
+import { StudioOverview } from './components/StudioOverview';
 import {
   COLOR_MAP,
   EMPTY_OUTFIT,
@@ -79,6 +80,11 @@ function getInitialStudioState(): { occasion: OccasionTheme; outfit: OutfitState
 export default function App() {
   const initial = useMemo(() => getInitialStudioState(), []);
 
+  const [pageMode, setPageMode] = useState<'overview' | 'studio'>(() =>
+    typeof window !== 'undefined' && new URLSearchParams(window.location.search).has('look')
+      ? 'studio'
+      : 'overview',
+  );
   const [occasion, setOccasion] = useState<OccasionTheme>(initial.occasion);
   const [outfit, setOutfit] = useState<OutfitState>(initial.outfit);
   const [historyPast, setHistoryPast] = useState<OutfitState[]>([]);
@@ -408,6 +414,30 @@ export default function App() {
           <span className="hidden sm:inline-block px-1.5 py-0.5 rounded bg-[#141413]/6 text-[10px] font-semibold uppercase tracking-[0.06em] text-[#57544D]">
             Virtual Studio
           </span>
+          <div className="ml-1 inline-flex items-center rounded-lg bg-[#141413]/6 p-0.5 text-[11px] font-semibold">
+            <button
+              type="button"
+              onClick={() => setPageMode('overview')}
+              className={`px-2.5 py-1 rounded-md transition-colors cursor-pointer ${
+                pageMode === 'overview'
+                  ? 'bg-white text-[#141413] shadow-xs'
+                  : 'text-[#57544D] hover:text-[#141413]'
+              }`}
+            >
+              Overview
+            </button>
+            <button
+              type="button"
+              onClick={() => setPageMode('studio')}
+              className={`px-2.5 py-1 rounded-md transition-colors cursor-pointer ${
+                pageMode === 'studio'
+                  ? 'bg-white text-[#141413] shadow-xs'
+                  : 'text-[#57544D] hover:text-[#141413]'
+              }`}
+            >
+              Studio
+            </button>
+          </div>
         </div>
 
         {/* Utility Actions (Undo/Redo, Share, Export, Saved, Save) */}
@@ -498,6 +528,10 @@ export default function App() {
         </div>
       </header>
 
+      {pageMode === 'overview' ? (
+        <StudioOverview onEnterStudio={() => setPageMode('studio')} />
+      ) : (
+        <>
       {/* OCCASION & STUDIO MOOD BAR */}
       <section
         aria-label="Occasion selector"
@@ -902,6 +936,8 @@ export default function App() {
           </div>
         </section>
       </main>
+        </>
+      )}
 
       {/* SAVED LOOKS DRAWER */}
       <SavedLooksDrawer
