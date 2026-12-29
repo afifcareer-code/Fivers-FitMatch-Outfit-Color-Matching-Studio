@@ -17,9 +17,9 @@ interface Model3DCanvasProps {
 type GlbManifest = Partial<Record<string, string>>;
 
 const ZOOM_CAMERA_PRESETS: Record<StudioZoomView, { targetY: number; distance: number }> = {
-  full: { targetY: 0.92, distance: 2.85 },
-  upper: { targetY: 1.32, distance: 1.65 },
-  lower: { targetY: 0.48, distance: 1.75 },
+  full: { targetY: 0.9, distance: 3.65 },
+  upper: { targetY: 1.32, distance: 1.8 },
+  lower: { targetY: 0.48, distance: 1.9 },
 };
 
 function getColorHex(colorId: string, fallback = '#2D3748'): string {
@@ -188,10 +188,15 @@ function buildProceduralGarment(area: OutfitArea, itemId: string, colorId: strin
     torso.position.set(0, 1.25, 0);
     group.add(torso);
 
-    // Sleeves
+    // Sleeves + rounded shoulder caps
     for (const side of [-1, 1] as const) {
+      const shoulder = new THREE.Mesh(new THREE.SphereGeometry(0.064, 16, 14), mat);
+      shoulder.scale.set(1.0, 0.9, 0.85);
+      shoulder.position.set(side * 0.215, 1.445, 0.004);
+      group.add(shoulder);
+
       const sleeveLen = isShortSleeve ? 0.22 : 0.51;
-      const sleeveY = isShortSleeve ? 1.35 : 1.21;
+      const sleeveY = isShortSleeve ? 1.34 : 1.2;
       const sleeve = new THREE.Mesh(
         new THREE.CylinderGeometry(0.058, isShortSleeve ? 0.054 : 0.044, sleeveLen, 16),
         mat,
@@ -343,7 +348,7 @@ export const Model3DCanvas: React.FC<Model3DCanvasProps> = ({
       0.1,
       20,
     );
-    camera.position.set(0, 1.05, 2.85);
+    camera.position.set(0, 1.05, 3.65);
     cameraRef.current = camera;
 
     const controls = new OrbitControls(camera, renderer.domElement);
@@ -351,10 +356,10 @@ export const Model3DCanvas: React.FC<Model3DCanvasProps> = ({
     controls.dampingFactor = 0.07;
     controls.enablePan = false;
     controls.minDistance = 1.25;
-    controls.maxDistance = 4.2;
+    controls.maxDistance = 5.0;
     controls.minPolarAngle = 0.35;
     controls.maxPolarAngle = Math.PI * 0.52;
-    controls.target.set(0, 0.92, 0);
+    controls.target.set(0, 0.9, 0);
     controls.update();
     controlsRef.current = controls;
 
