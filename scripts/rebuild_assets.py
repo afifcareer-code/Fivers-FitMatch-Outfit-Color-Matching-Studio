@@ -593,6 +593,43 @@ def extract_all_masters():
         out[outer_floor] = 0
         return out
 
+    # Helper: smoothly extend garment edge by up to `radius` px ONLY where bare base-model peeks out (never into empty bg!)
+    def seal_base_peek(
+        garment_mask: np.ndarray,
+        plate: np.ndarray,
+        y0: int,
+        y1: int,
+        x0: int,
+        x1: int,
+        radius: int = 4,
+        exclude_mask: np.ndarray | None = None,
+    ) -> tuple[np.ndarray, np.ndarray]:
+        """
+        Covers 1-4px bare base-model shoulder/hip slivers using nearest valid garment pixels
+        strictly inside fg_base_clean, without ever expanding into background air.
+        Returns (sealed_mask, sealed_rgb).
+        """
+        m = (garment_mask > 127).astype(np.uint8) * 255
+        roi = (slice(y0, y1), slice(x0, x1))
+        k = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (radius * 2 + 1, radius * 2 + 1))
+        dil = cv2.dilate(m[roi], k) > 127
+        base_fg = fg_base_clean[roi] > 127
+        orig = m[roi] > 127
+        add = dil & base_fg & (~orig)
+        if exclude_mask is not None:
+            add = add & (~exclude_mask[roi])
+        if not np.any(add):
+            return m, plate
+        out_m = m.copy()
+        out_m[roi] = np.where(orig | add, 255, 0).astype(np.uint8)
+        out_rgb = plate.copy()
+        if np.any(orig):
+            _, (ny, nx) = ndimage.distance_transform_edt(~orig, return_indices=True)
+            sub_rgb = out_rgb[roi].copy()
+            sub_rgb[add] = plate[roi][ny[add], nx[add]]
+            out_rgb[roi] = sub_rgb
+        return out_m, out_rgb
+
     # --- HEAD: Baseball Cap (casual) ---
     cap_mask = np.zeros((H, W), dtype=np.uint8)
     cas_skin = skin_mask_rgb(casual)
@@ -625,6 +662,10 @@ def extract_all_masters():
     beanie_mask[roi_b] = b_sub
     masters[("head", "beanie")] = smooth_and_defringe(weekend, beanie_mask, erode_px=0, feather_sigma=0.65, defringe_radius=2)
 
+    # Neck exclusion mask shared for shoulder sealing
+    neck_excl = np.zeros((H, W), dtype=bool)
+    neck_excl[200:280, 405:492] = True
+
     # --- TOP: Basic T-Shirt (casual) ---
     ts_mask = np.zeros((H, W), dtype=np.uint8)
     cas_chroma = np.max(casual, axis=2).astype(np.float32) - np.min(casual, axis=2).astype(np.float32)
@@ -640,7 +681,8 @@ def extract_all_masters():
     ts_sub = keep_largest_components(ts_sub, min_area=5000, max_keep=1)
     ts_sub[cas_skin[roi_ts]] = 0
     ts_mask[roi_ts] = ts_sub
-    masters[("top", "tshirt")] = smooth_and_defringe(casual, ts_mask, erode_px=0, feather_sigma=0.7, defringe_radius=3)
+    ts_mask, ts_rgb = seal_base_peek(ts_mask, casual, 225, 345, 290, 606, radius=4, exclude_mask=neck_excl)
+    masters[("top", "tshirt")] = smooth_and_defringe(ts_rgb, ts_mask, erode_px=0, feather_sigma=0.7, defringe_radius=3)
 
     # --- TOP: Knit Polo (polo) ---
     pl_mask = np.zeros((H, W), dtype=np.uint8)
@@ -658,59 +700,59 @@ def extract_all_masters():
     pl_sub = keep_largest_components(pl_sub, min_area=5000, max_keep=1)
     pl_sub[pl_skin[roi_pl]] = 0
     pl_mask[roi_pl] = pl_sub
-    masters[("top", "polo")] = smooth_and_defringe(polo, pl_mask, erode_px=0, feather_sigma=0.7, defringe_radius=3)
+    pl_mask, pl_rgb = seal_base_peek(pl_mask, polo, 225, 345, 290, 606, radius=4, exclude_mask=neck_excl)
+    masters[("top", "polo")] = smooth_and_defringe(pl_rgb, pl_mask, erode_px=0, feather_sigma=0.7, defringe_radius=3)
 
     # --- TOP: Oxford Dress Shirt (office) ---
     sh_mask = np.zeros((H, W), dtype=np.uint8)
     off_skin = skin_mask_rgb(office)
     off_chroma = np.max(office, axis=2).astype(np.float32) - np.min(office, axis=2).astype(np.float32)
     off_lum = cv2.cvtColor(office, cv2.COLOR_RGB2GRAY).astype(np.float32)
-    roi_sh = (slice(206, 600), slice(275, 622))
+    roi_sh = (slice(206, 598), slice(275, 622))
     sh_fg = fg_office[roi_sh] > 127
-    ys_sh = np.arange(206, 600)[:, None]
+    ys_sh = np.arange(206, 598)[:, None]
     xs_sh = np.arange(275, 622)[None, :]
-    in_trouser_center = (ys_sh >= 518) & (xs_sh >= 352) & (xs_sh <= 544)
-    is_sh = sh_fg & (~off_skin[roi_sh]) & (~in_trouser_center) & (off_lum[roi_sh] > 82) & (off_chroma[roi_sh] < 24)
-    is_sh[(ys_sh >= 584) & (xs_sh > 540) & (off_lum[roi_sh] < 178)] = False
-    is_sh[ys_sh[:, 0] > 592, :] = False
+    # Below tucked waistband (y >= 518), exclude the ENTIRE trouser waist/hip span (x: 344..552) so zero hanging white sliver appears beside hips!
+    in_trouser_center = (ys_sh >= 518) & (xs_sh >= 344) & (xs_sh <= 552)
+    is_sh = sh_fg & (~off_skin[roi_sh]) & (~in_trouser_center) & (off_lum[roi_sh] > 88) & (off_chroma[roi_sh] < 24)
+    # Also ensure outer sleeves below y=518 only keep bright crisp white cuff fabric (lum > 148), never grey trouser edge
+    is_sh[(ys_sh >= 518) & (off_lum[roi_sh] < 148)] = False
+    is_sh[(ys_sh >= 584) & (xs_sh > 540) & (off_lum[roi_sh] < 182)] = False
+    is_sh[ys_sh[:, 0] > 591, :] = False
     sh_sub = (is_sh.astype(np.uint8) * 255)
-    sh_sub = cv2.morphologyEx(sh_sub, cv2.MORPH_CLOSE, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (9, 9)))
-    # Gentle 1px dilation on upper shoulders so zero bare mannequin shoulder peeks along the top seam
-    sh_sub = cv2.dilate(sh_sub, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (3, 3)))
+    sh_sub = cv2.morphologyEx(sh_sub, cv2.MORPH_CLOSE, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (7, 7)))
     sh_sub = keep_largest_components(sh_sub, min_area=1200)
     neck_or_hands_sh = ((ys_sh < 268) & (xs_sh >= 400) & (xs_sh <= 496)) | (ys_sh > 576)
     sh_sub[neck_or_hands_sh & off_skin[roi_sh]] = 0
     sh_sub[in_trouser_center] = 0
     sh_mask[roi_sh] = sh_sub
-    masters[("top", "shirt")] = smooth_and_defringe(office, sh_mask, erode_px=0, feather_sigma=0.7, defringe_radius=3)
+    # Seal any 1-4px bare shoulder sliver of base model on shoulders without touching cuffs or trousers
+    sh_mask, sh_rgb = seal_base_peek(sh_mask, office, 225, 355, 290, 606, radius=4, exclude_mask=neck_excl)
+    masters[("top", "shirt")] = smooth_and_defringe(sh_rgb, sh_mask, erode_px=0, feather_sigma=0.7, defringe_radius=3)
 
     # --- BAG: Backpack Straps & TOP: Utility Overshirt (weekend) ---
     wk_lum = cv2.cvtColor(weekend, cv2.COLOR_RGB2GRAY).astype(np.float32)
     wk_r = weekend[:, :, 0].astype(np.float32)
     wk_b = weekend[:, :, 2].astype(np.float32)
     strap_raw = np.zeros((H, W), dtype=np.uint8)
-    # Extract crisp left strap cleanly
     l_fg = fg_weekend[222:472, 344:398] > 127
     l_lum = wk_lum[222:472, 344:398]
     l_warm = wk_r[222:472, 344:398] - wk_b[222:472, 344:398]
     l_st = ((l_fg & (l_lum < 198) & (l_warm < 15.0)).astype(np.uint8) * 255)
     l_st = cv2.morphologyEx(l_st, cv2.MORPH_CLOSE, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (7, 19)))
     l_st = cv2.morphologyEx(l_st, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5)))
+    # Smooth strap outline via Gaussian threshold so backpack edges are sleek, never lumpy
+    l_st = (cv2.GaussianBlur(l_st, (9, 9), 2.4) > 125).astype(np.uint8) * 255
     l_st = keep_largest_components(l_st, min_area=700, max_keep=1)
     strap_raw[222:472, 344:398] = l_st
 
-    # Mirror clean left strap across model centerline (x=448) for right shoulder symmetry,
-    # keeping real weekend lighting/texture on the right strap!
     r_mirrored = l_st[:, ::-1]
-    # Centerline mirror: 448 + (448 - 398) = 498 .. 448 + (448 - 344) = 552
     r_fg = fg_weekend[222:472, 498:552] > 127
     strap_raw[222:472, 498:552] = np.where(r_fg, r_mirrored, 0).astype(np.uint8)
 
-    # Build symmetrical photographic strap texture (use left strap's clean grey webbing texture mirrored on right
-    # where the sunlit right strap was washed out by key light)
     strap_rgb = weekend.copy()
     strap_rgb[222:472, 498:552] = weekend[222:472, 344:398][:, ::-1, :]
-    masters[("bag", "backpack")] = smooth_and_defringe(strap_rgb, strap_raw, erode_px=0, feather_sigma=0.8, defringe_radius=2)
+    masters[("bag", "backpack")] = smooth_and_defringe(strap_rgb, strap_raw, erode_px=0, feather_sigma=0.85, defringe_radius=2)
 
     # Cleanly inpaint backpack straps OFF the weekend overshirt
     inpaint_mask = cv2.dilate(strap_raw, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (11, 11)))
@@ -731,7 +773,8 @@ def extract_all_masters():
     ov_sub = keep_largest_components(ov_sub, min_area=5000, max_keep=1)
     ov_sub[neck_or_hands_ov & wk_skin[roi_ov]] = 0
     ov_mask[roi_ov] = ov_sub
-    masters[("top", "overshirt")] = smooth_and_defringe(weekend_clean, ov_mask, erode_px=0, feather_sigma=0.75, defringe_radius=3)
+    ov_mask, ov_rgb = seal_base_peek(ov_mask, weekend_clean, 225, 355, 290, 606, radius=4, exclude_mask=neck_excl)
+    masters[("top", "overshirt")] = smooth_and_defringe(ov_rgb, ov_mask, erode_px=0, feather_sigma=0.75, defringe_radius=3)
 
     # --- TOP: Structured Blazer (smart) ---
     sm_skin = skin_mask_rgb(smart)
@@ -745,33 +788,39 @@ def extract_all_masters():
     ys_jk = np.arange(206, 646)[:, None]
     xs_jk = np.arange(272, 624)[None, :]
 
-    is_jeans_below = (ys_jk >= 598) & (xs_jk >= 362) & (xs_jk <= 534) & (sm_lum[roi_jk] > 188) & (sm_warmth[roi_jk] > 6)
-    is_center_jeans = (ys_jk >= 604) & (xs_jk >= 412) & (xs_jk <= 484)
+    # Follow the REAL curved blazer hem naturally (warm off-white jeans have lum > 180 & warmth > 4.5, whereas grey blazer has lum < 178 & warmth < 5)
+    is_jeans_below = (ys_jk >= 596) & (xs_jk >= 358) & (xs_jk <= 538) & ((sm_lum[roi_jk] > 182) | ((ys_jk >= 604) & (sm_warmth[roi_jk] > 5.5) & (sm_lum[roi_jk] > 160)))
     is_wrist_zone = (ys_jk >= 584) & ((xs_jk < 350) | (xs_jk > 542))
     is_watch_glare = (ys_jk >= 578) & (xs_jk > 546) & (sm_lum[roi_jk] > 185)
     neck_or_hands_jk = ((ys_jk < 268) & (xs_jk >= 400) & (xs_jk <= 496)) | (ys_jk > 576)
 
-    is_jk = jk_fg & (~(neck_or_hands_jk & sm_skin[roi_jk])) & (~is_jeans_below) & (~is_center_jeans) & (~is_wrist_zone) & (~is_watch_glare)
+    is_jk = jk_fg & (~(neck_or_hands_jk & sm_skin[roi_jk])) & (~is_jeans_below) & (~is_wrist_zone) & (~is_watch_glare)
+    # Keep blazer right side/pocket flap 100% solid where cyclorama arm-gap seed touched inner lapel shadow
+    pocket_solid = (ys_jk >= 415) & (ys_jk <= 590) & (xs_jk >= 510) & (xs_jk <= 548) & (sm_lum[roi_jk] < 175) & (sm_chroma[roi_jk] < 16)
+    is_jk = is_jk | pocket_solid
     jk_sub = (is_jk.astype(np.uint8) * 255)
     jk_sub = cv2.morphologyEx(jk_sub, cv2.MORPH_CLOSE, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (9, 9)))
-    jk_sub = keep_largest_components(jk_sub, min_area=5000, max_keep=1)
+    # Fill any tiny interior pocket holes inside blazer body
+    jk_sub = (ndimage.binary_fill_holes(jk_sub > 127).astype(np.uint8) * 255)
+    jk_sub[is_jeans_below] = 0
     jk_sub[neck_or_hands_jk & sm_skin[roi_jk]] = 0
-    jk_sub[is_center_jeans] = 0
+    jk_sub = keep_largest_components(jk_sub, min_area=5000, max_keep=1)
     jk_mask[roi_jk] = jk_sub
 
-    jacket_rgba = smooth_and_defringe(smart, jk_mask, erode_px=0, feather_sigma=0.75, defringe_radius=3)
+    jk_mask, jk_rgb = seal_base_peek(jk_mask, smart, 225, 355, 290, 606, radius=4, exclude_mask=neck_excl)
+    jacket_rgba = smooth_and_defringe(jk_rgb, jk_mask, erode_px=0, feather_sigma=0.75, defringe_radius=3)
     masters[("top", "jacket")] = jacket_rgba
 
-    # Pure white inner crew-neck tee inside blazer V-opening (including shadowed collar rib at y=236..266)
+    # Pure white inner crew-neck tee inside blazer V-opening (including shadowed collar rib at y=230..268!)
     white_tee_mask = np.zeros((H, W), dtype=np.uint8)
-    upper_box = (slice(234, 412), slice(412, 482))
-    ys_u = np.arange(234, 412)[:, None]
+    upper_box = (slice(230, 412), slice(412, 482))
+    ys_u = np.arange(230, 412)[:, None]
     xs_u = np.arange(412, 482)[None, :]
     in_collar_rib = (ys_u <= 268) & (xs_u >= 418) & (xs_u <= 478)
     wt_upper = (
         (jacket_rgba[upper_box][:, :, 3] > 0)
-        & (sm_chroma[upper_box] < 16)
-        & ((sm_lum[upper_box] > 202) | (in_collar_rib & (sm_lum[upper_box] > 165)))
+        & (sm_chroma[upper_box] < 18)
+        & ((sm_lum[upper_box] > 200) | (in_collar_rib & (sm_lum[upper_box] > 128)))
     ).astype(np.uint8) * 255
     wt_upper = cv2.morphologyEx(wt_upper, cv2.MORPH_CLOSE, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5)))
     wt_upper = keep_largest_components(wt_upper, min_area=500, max_keep=1)
@@ -788,71 +837,89 @@ def extract_all_masters():
     white_tee_mask[lower_box] = np.maximum(white_tee_mask[lower_box], wt_lower)
     preserve_masks[("top", "jacket")] = white_tee_mask > 127
 
+    # Anatomical waist-to-hip outer boundary (tapers cleanly at waistband y=515..565, flares naturally at hips y>=595)
+    def outside_waist_hip(ys: np.ndarray, xs: np.ndarray) -> np.ndarray:
+        t = np.clip((ys.astype(np.float32) - 525.0) / 70.0, 0.0, 1.0)
+        left_lim = 359.0 - 11.0 * t   # 359 at waist -> 348 at hips
+        right_lim = 537.0 + 11.0 * t  # 537 at waist -> 548 at hips
+        return (ys < 720) & ((xs < left_lim) | (xs > right_lim))
+
+    # Shared hand/arm/waist-gap exclusion mask for hip sealing (never cover hands or create waistband wings!)
+    base_hands_excl = np.zeros((H, W), dtype=bool)
+    ys_all = np.arange(0, H)[:, None]
+    xs_all = np.arange(0, W)[None, :]
+    base_hands_excl[(ys_all >= 555) & (ys_all <= 720) & ((xs_all < 354) | (xs_all > 542)) & base_skin] = True
+    base_hands_excl[outside_waist_hip(ys_all, xs_all)] = True
+    base_hands_excl[:, (xs_all[0, :] < 346) | (xs_all[0, :] > 550)] = True
+
     # --- BOTTOM: Formal Trousers (office) ---
     fp_mask = np.zeros((H, W), dtype=np.uint8)
-    roi_fp = (slice(515, 1068), slice(345, 555))
+    roi_fp = (slice(515, 1068), slice(338, 560))
     fp_fg = fg_office[roi_fp] > 127
     ys_fp = np.arange(515, 1068)[:, None]
-    xs_fp = np.arange(345, 555)[None, :]
-    outside_hips = ((ys_fp < 610) & ((xs_fp < 358) | (xs_fp > 538))) | ((ys_fp >= 610) & (ys_fp < 720) & ((xs_fp < 352) | (xs_fp > 544)))
-    hands_zone_fp = (ys_fp < 715) & ((xs_fp < 366) | (xs_fp > 530))
-    is_shirt_sleeve = (off_lum[roi_fp] > 185) & (off_chroma[roi_fp] < 18) & ((xs_fp < 370) | (xs_fp > 526))
-    is_briefcase_brown = (xs_fp < 370) & (ys_fp > 600) & ((office[roi_fp][:, :, 0].astype(np.float32) - office[roi_fp][:, :, 2].astype(np.float32)) > 14)
+    xs_fp = np.arange(338, 560)[None, :]
+    outside_hips = outside_waist_hip(ys_fp, xs_fp)
+    hands_zone_fp = (ys_fp >= 575) & (ys_fp < 718) & ((xs_fp < 362) | (xs_fp > 534))
+    is_shirt_sleeve = (ys_fp < 595) & (off_lum[roi_fp] > 192) & (off_chroma[roi_fp] < 16) & ((xs_fp < 362) | (xs_fp > 534))
+    is_briefcase_brown = (xs_fp < 364) & (ys_fp > 620) & ((office[roi_fp][:, :, 0].astype(np.float32) - office[roi_fp][:, :, 2].astype(np.float32)) > 16)
     is_fp = fp_fg & (~(hands_zone_fp & off_skin[roi_fp])) & (~outside_hips) & (~is_shirt_sleeve) & (~is_briefcase_brown)
     fp_sub = (is_fp.astype(np.uint8) * 255)
-    fp_sub = clean_leg_center_gap(fp_sub, office, 515, 1068, 345, 555)
+    fp_sub = clean_leg_center_gap(fp_sub, office, 515, 1068, 338, 560)
     fp_sub = cv2.morphologyEx(fp_sub, cv2.MORPH_CLOSE, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (7, 7)))
     fp_sub = keep_largest_components(fp_sub, min_area=5000, max_keep=1)
     fp_sub[hands_zone_fp & off_skin[roi_fp]] = 0
     fp_mask[roi_fp] = fp_sub
-    formal_pants_rgba = smooth_and_defringe(office, fp_mask, erode_px=0, feather_sigma=0.75, defringe_radius=3)
+    fp_mask, fp_rgb = seal_base_peek(fp_mask, office, 516, 760, 340, 558, radius=5, exclude_mask=base_hands_excl)
+    formal_pants_rgba = smooth_and_defringe(fp_rgb, fp_mask, erode_px=0, feather_sigma=0.75, defringe_radius=3)
     masters[("bottom", "formal-pants")] = formal_pants_rgba
 
     # --- BOTTOM: Tailored Chinos (weekend) ---
     ch_mask = np.zeros((H, W), dtype=np.uint8)
-    roi_ch = (slice(620, 1068), slice(345, 555))
+    roi_ch = (slice(620, 1068), slice(338, 560))
     ch_fg = fg_weekend[roi_ch] > 127
     ys_ch = np.arange(620, 1068)[:, None]
-    xs_ch = np.arange(345, 555)[None, :]
-    outside_ch = (ys_ch < 710) & ((xs_ch < 352) | (xs_ch > 544))
-    hands_zone_ch = (ys_ch < 710) & ((xs_ch < 366) | (xs_ch > 530))
+    xs_ch = np.arange(338, 560)[None, :]
+    outside_ch = outside_waist_hip(ys_ch, xs_ch)
+    hands_zone_ch = (ys_ch < 718) & ((xs_ch < 362) | (xs_ch > 534))
     is_ch = ch_fg & (~(hands_zone_ch & wk_skin[roi_ch])) & (~outside_ch)
     ch_sub = (is_ch.astype(np.uint8) * 255)
-    ch_sub = clean_leg_center_gap(ch_sub, weekend, 620, 1068, 345, 555)
+    ch_sub = clean_leg_center_gap(ch_sub, weekend, 620, 1068, 338, 560)
     ch_sub = cv2.morphologyEx(ch_sub, cv2.MORPH_CLOSE, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (7, 7)))
     ch_sub = keep_largest_components(ch_sub, min_area=5000, max_keep=1)
     ch_mask[roi_ch] = ch_sub
-    chino_raw_rgba = smooth_and_defringe(weekend, ch_mask, erode_px=0, feather_sigma=0.75, defringe_radius=3)
+    ch_mask, ch_rgb = seal_base_peek(ch_mask, weekend, 620, 760, 340, 558, radius=5, exclude_mask=base_hands_excl)
+    chino_raw_rgba = smooth_and_defringe(ch_rgb, ch_mask, erode_px=0, feather_sigma=0.75, defringe_radius=3)
     masters[("bottom", "chino")] = synthesize_waistband_on_bottom(chino_raw_rgba, formal_pants_rgba, real_start_y=624, blend_height=22)
 
     # --- BOTTOM: Selvedge Jeans (smart) ---
     jn_mask = np.zeros((H, W), dtype=np.uint8)
-    roi_jn = (slice(606, 1068), slice(345, 555))
+    roi_jn = (slice(606, 1068), slice(338, 560))
     jn_fg = fg_smart[roi_jn] > 127
     ys_jn = np.arange(606, 1068)[:, None]
-    xs_jn = np.arange(345, 555)[None, :]
-    outside_jn = (ys_jn < 710) & ((xs_jn < 352) | (xs_jn > 544))
-    hands_zone_jn = (ys_jn < 710) & ((xs_jn < 364) | (xs_jn > 532))
+    xs_jn = np.arange(338, 560)[None, :]
+    outside_jn = outside_waist_hip(ys_jn, xs_jn)
+    hands_zone_jn = (ys_jn < 718) & ((xs_jn < 362) | (xs_jn > 534))
     is_blazer_hem = (ys_jn < 646) & (sm_lum[roi_jn] < 182)
     is_jn = jn_fg & (~(hands_zone_jn & sm_skin[roi_jn])) & (~outside_jn) & (~is_blazer_hem)
     jn_sub = (is_jn.astype(np.uint8) * 255)
-    jn_sub = clean_leg_center_gap(jn_sub, smart, 606, 1068, 345, 555)
+    jn_sub = clean_leg_center_gap(jn_sub, smart, 606, 1068, 338, 560)
     jn_sub = cv2.morphologyEx(jn_sub, cv2.MORPH_CLOSE, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (7, 7)))
     jn_sub = keep_largest_components(jn_sub, min_area=5000, max_keep=1)
     jn_mask[roi_jn] = jn_sub
-    jeans_raw_rgba = smooth_and_defringe(smart, jn_mask, erode_px=0, feather_sigma=0.75, defringe_radius=3)
+    jn_mask, jn_rgb = seal_base_peek(jn_mask, smart, 636, 760, 340, 558, radius=5, exclude_mask=base_hands_excl)
+    jeans_raw_rgba = smooth_and_defringe(jn_rgb, jn_mask, erode_px=0, feather_sigma=0.75, defringe_radius=3)
     masters[("bottom", "jeans")] = synthesize_waistband_on_bottom(jeans_raw_rgba, formal_pants_rgba, real_start_y=638, blend_height=24)
 
     # --- BOTTOM: Chino Shorts (casual) ---
     sr_mask = np.zeros((H, W), dtype=np.uint8)
-    roi_sr = (slice(614, 770), slice(350, 548))
+    roi_sr = (slice(614, 770), slice(338, 560))
     sr_fg = fg_casual[roi_sr] > 127
     ys_sr = np.arange(614, 770)[:, None]
-    xs_sr = np.arange(350, 548)[None, :]
-    outside_sr = (xs_sr < 356) | (xs_sr > 540)
+    xs_sr = np.arange(338, 560)[None, :]
+    outside_sr = outside_waist_hip(ys_sr, xs_sr)
     is_sr = sr_fg & (~outside_sr)
     is_sr[(ys_sr > 760) & cas_skin[roi_sr]] = False
-    is_sr[((xs_sr < 366) | (xs_sr > 530)) & cas_skin[roi_sr]] = False
+    is_sr[(ys_sr < 718) & ((xs_sr < 362) | (xs_sr > 534)) & cas_skin[roi_sr]] = False
     cas_bg = fit_cyclorama_bg(casual)
     cas_dist, cas_chr = bg_distance_lab(casual, cas_bg)
     is_sr[(ys_sr > 705) & (xs_sr >= 434) & (xs_sr <= 462) & (cas_chr[roi_sr] < 13) & (cas_dist[roi_sr] < 22)] = False
@@ -860,7 +927,8 @@ def extract_all_masters():
     sr_sub = cv2.morphologyEx(sr_sub, cv2.MORPH_CLOSE, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (7, 7)))
     sr_sub = keep_largest_components(sr_sub, min_area=3000, max_keep=1)
     sr_mask[roi_sr] = sr_sub
-    shorts_raw_rgba = smooth_and_defringe(casual, sr_mask, erode_px=0, feather_sigma=0.75, defringe_radius=3)
+    sr_mask, sr_rgb = seal_base_peek(sr_mask, casual, 616, 756, 340, 558, radius=5, exclude_mask=base_hands_excl)
+    shorts_raw_rgba = smooth_and_defringe(sr_rgb, sr_mask, erode_px=0, feather_sigma=0.75, defringe_radius=3)
     masters[("bottom", "shorts")] = synthesize_waistband_on_bottom(shorts_raw_rgba, formal_pants_rgba, real_start_y=618, blend_height=20)
 
     # --- SHOES Helper ---
@@ -911,65 +979,66 @@ def extract_all_masters():
     masters[("shoes", "loafers")] = extract_shoes(office, fg_office, off_skin, is_white_sneaker=False)
     masters[("shoes", "formal-shoes")] = extract_shoes(smart, fg_smart, sm_skin, is_white_sneaker=False)
 
-    # --- WATCHES (strictly watch band & dial, zero shirt cuff!) ---
+    # --- WATCHES (solid filled dial + strap, zero skin-pinhole bites!) ---
     def extract_watch(plate: np.ndarray, plate_skin: np.ndarray, y0: int, y1: int, max_lum: float) -> np.ndarray:
         w_mask = np.zeros((H, W), dtype=np.uint8)
         roi_w = (slice(y0, y1), slice(552, 588))
         p_lum = cv2.cvtColor(plate[roi_w], cv2.COLOR_RGB2GRAY).astype(np.float32)
         p_diff = diff_from_base(plate)[roi_w]
-        is_w = (p_diff > 24) & (~plate_skin[roi_w]) & (p_lum < max_lum)
+        is_w = (p_diff > 20) & (~plate_skin[roi_w]) & (p_lum < max_lum)
         sub = (is_w.astype(np.uint8) * 255)
-        sub = cv2.morphologyEx(sub, cv2.MORPH_CLOSE, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (3, 3)))
-        sub = keep_largest_components(sub, min_area=80, max_keep=1)
+        # Close + fill interior holes so specular watch dials & links are 100% solid
+        sub = cv2.morphologyEx(sub, cv2.MORPH_CLOSE, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5)))
+        sub = (ndimage.binary_fill_holes(sub > 127).astype(np.uint8) * 255)
+        sub = keep_largest_components(sub, min_area=90, max_keep=1)
         w_mask[roi_w] = sub
-        return smooth_and_defringe(plate, w_mask, erode_px=0, feather_sigma=0.55, defringe_radius=1)
+        return smooth_and_defringe(plate, w_mask, erode_px=0, feather_sigma=0.6, defringe_radius=1)
 
-    masters[("watch", "metal-watch")] = extract_watch(smart, sm_skin, y0=600, y1=617, max_lum=176)
-    masters[("watch", "leather-watch")] = extract_watch(office, off_skin, y0=600, y1=617, max_lum=165)
+    masters[("watch", "metal-watch")] = extract_watch(smart, sm_skin, y0=600, y1=617, max_lum=210)
+    masters[("watch", "leather-watch")] = extract_watch(office, off_skin, y0=600, y1=617, max_lum=185)
 
     # --- BAGS: Briefcase (office) & Canvas Tote (casual) ---
-    # Briefcase: rich warm tan/brown leather held in left hand (x: 250..366, y: 632..918)
     bf_mask = np.zeros((H, W), dtype=np.uint8)
-    roi_bf = (slice(632, 918), slice(250, 368))
+    roi_bf = (slice(632, 918), slice(250, 366))
     bf_fg = fg_office[roi_bf] > 127
     bf_r = office[roi_bf][:, :, 0].astype(np.float32)
     bf_b = office[roi_bf][:, :, 2].astype(np.float32)
-    bf_warm = (bf_r - bf_b) > 16
+    bf_warm = (bf_r - bf_b) > 18
     ys_bf = np.arange(632, 918)[:, None]
-    xs_bf = np.arange(250, 368)[None, :]
-    # Let base model's fingers curl naturally OVER the handle top (exclude hand skin in y<705, x>294)
-    hand_grip = (ys_bf < 706) & (xs_bf > 294) & off_skin[roi_bf]
-    # Exclude grey trouser leg touching right side of briefcase (x > 348 & neutral grey)
+    xs_bf = np.arange(250, 366)[None, :]
+    # Clean finger grip over handle top & reject stray shadow pixels between hand and right thigh (x > 340 above y=735)
+    hand_grip = (ys_bf < 712) & (xs_bf > 292) & off_skin[roi_bf]
+    right_stray = (ys_bf < 735) & (xs_bf > 340)
     trouser_touch = (xs_bf > 346) & (~bf_warm)
-    is_bf = bf_fg & (~hand_grip) & (~trouser_touch) & (bf_warm | (ys_bf > 700))
+    is_bf = bf_fg & (~hand_grip) & (~right_stray) & (~trouser_touch) & (bf_warm | (ys_bf > 715))
     bf_sub = (is_bf.astype(np.uint8) * 255)
     bf_sub = cv2.morphologyEx(bf_sub, cv2.MORPH_CLOSE, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5)))
-    bf_sub = keep_largest_components(bf_sub, min_area=1000, max_keep=1)
+    bf_sub = cv2.morphologyEx(bf_sub, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (3, 3)))
+    bf_sub = keep_largest_components(bf_sub, min_area=1200, max_keep=1)
     bf_sub[hand_grip] = 0
     bf_mask[roi_bf] = bf_sub
-    bf_rgba = smooth_and_defringe(office, bf_mask, erode_px=1, feather_sigma=0.7, defringe_radius=3)
+    bf_rgba = smooth_and_defringe(office, bf_mask, erode_px=1, feather_sigma=0.75, defringe_radius=3)
     masters[("bag", "briefcase")] = bf_rgba
-    # Preserve bright silver hardware buckles on briefcase
     bf_c = np.max(bf_rgba[:, :, :3], axis=2).astype(np.float32) - np.min(bf_rgba[:, :, :3], axis=2).astype(np.float32)
     bf_l = cv2.cvtColor(bf_rgba[:, :, :3], cv2.COLOR_RGB2GRAY)
     preserve_masks[("bag", "briefcase")] = (bf_rgba[:, :, 3] > 0) & (bf_l > 175) & (bf_c < 14)
 
-    # Canvas Tote (casual): cream canvas tote held in left hand (x: 230..382, y: 632..1008)
     tt_mask = np.zeros((H, W), dtype=np.uint8)
     roi_tt = (slice(632, 1008), slice(230, 384))
     tt_fg = fg_casual[roi_tt] > 127
     ys_tt = np.arange(632, 1008)[:, None]
     xs_tt = np.arange(230, 384)[None, :]
-    hand_grip_t = (ys_tt < 706) & (xs_tt > 294) & cas_skin[roi_tt]
-    leg_touch_t = (xs_tt > 352) & (ys_tt > 700) & cas_skin[roi_tt]
+    hand_grip_t = (ys_tt < 710) & (xs_tt > 292) & cas_skin[roi_tt]
+    leg_touch_t = (xs_tt > 350) & (ys_tt > 700) & cas_skin[roi_tt]
     is_tt = tt_fg & (~hand_grip_t) & (~leg_touch_t)
     tt_sub = (is_tt.astype(np.uint8) * 255)
     tt_sub = cv2.morphologyEx(tt_sub, cv2.MORPH_CLOSE, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5)))
+    tt_sub = cv2.morphologyEx(tt_sub, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (3, 3)))
     tt_sub = keep_largest_components(tt_sub, min_area=1200, max_keep=1)
     tt_sub[hand_grip_t] = 0
     tt_sub[leg_touch_t] = 0
     tt_mask[roi_tt] = tt_sub
-    masters[("bag", "tote")] = smooth_and_defringe(casual, tt_mask, erode_px=1, feather_sigma=0.7, defringe_radius=3)
+    masters[("bag", "tote")] = smooth_and_defringe(casual, tt_mask, erode_px=1, feather_sigma=0.75, defringe_radius=3)
 
     return masters, preserve_masks
 
