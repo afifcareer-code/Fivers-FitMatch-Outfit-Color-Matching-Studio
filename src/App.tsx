@@ -12,8 +12,10 @@ import {
   Sparkles,
   Undo2,
   Wand2,
+  LogOut,
 } from 'lucide-react';
 import { StudioOverview } from './components/StudioOverview';
+import { StudioLogin } from './components/StudioLogin';
 import {
   COLOR_MAP,
   EMPTY_OUTFIT,
@@ -80,11 +82,39 @@ function getInitialStudioState(): { occasion: OccasionTheme; outfit: OutfitState
 export default function App() {
   const initial = useMemo(() => getInitialStudioState(), []);
 
-  const [pageMode, setPageMode] = useState<'overview' | 'studio'>(() =>
-    typeof window !== 'undefined' && new URLSearchParams(window.location.search).has('look')
-      ? 'studio'
-      : 'overview',
-  );
+  const [studioUser, setStudioUser] = useState<{ name: string; email: string } | null>(() => {
+    try {
+      const raw = localStorage.getItem('fitmatch_studio_user_v1');
+      return raw ? (JSON.parse(raw) as { name: string; email: string }) : null;
+    } catch {
+      return null;
+    }
+  });
+  const [pageMode, setPageMode] = useState<'overview' | 'login' | 'studio'>(() => {
+    if (typeof window !== 'undefined' && new URLSearchParams(window.location.search).has('look')) {
+      try {
+        return localStorage.getItem('fitmatch_studio_user_v1') ? 'studio' : 'login';
+      } catch {
+        return 'login';
+      }
+    }
+    return 'overview';
+  });
+  const openStudio = () => setPageMode(studioUser ? 'studio' : 'login');
+  const handleStudioLogin = (user: { name: string; email: string }) => {
+    setStudioUser(user);
+    try {
+      localStorage.setItem('fitmatch_studio_user_v1', JSON.stringify(user));
+    } catch {}
+    setPageMode('studio');
+  };
+  const handleStudioLogout = () => {
+    setStudioUser(null);
+    try {
+      localStorage.removeItem('fitmatch_studio_user_v1');
+    } catch {}
+    setPageMode('overview');
+  };
   const [occasion, setOccasion] = useState<OccasionTheme>(initial.occasion);
   const [outfit, setOutfit] = useState<OutfitState>(initial.outfit);
   const [historyPast, setHistoryPast] = useState<OutfitState[]>([]);
@@ -428,9 +458,9 @@ export default function App() {
             </button>
             <button
               type="button"
-              onClick={() => setPageMode('studio')}
+              onClick={openStudio}
               className={`px-2.5 py-1 rounded-md transition-colors cursor-pointer ${
-                pageMode === 'studio'
+                pageMode === 'studio' || pageMode === 'login'
                   ? 'bg-white text-[#141413] shadow-xs'
                   : 'text-[#57544D] hover:text-[#141413]'
               }`}
@@ -440,21 +470,23 @@ export default function App() {
           </div>
         </div>
 
-        {/* Right Header Actions: Overview nav vs Studio toolbar */}
-        {pageMode === 'overview' ? (
+        {/* Right Header Actions: Overview/Login nav vs Studio toolbar */}
+        {pageMode !== 'studio' ? (
           <div className="flex items-center gap-3 sm:gap-5 shrink-0">
-            <nav className="hidden md:flex items-center gap-5 text-xs font-semibold text-[#57544D]">
-              <a href="#fitmatch-workflow" className="hover:text-[#141413] transition-colors">
-                Cara Kerja
-              </a>
-            </nav>
+            {pageMode === 'overview' && (
+              <nav className="hidden md:flex items-center gap-5 text-xs font-semibold text-[#57544D]">
+                <a href="#fitmatch-workflow" className="hover:text-[#141413] transition-colors">
+                  Cara Kerja
+                </a>
+              </nav>
+            )}
             <button
               type="button"
-              onClick={() => setPageMode('studio')}
+              onClick={openStudio}
               className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-[#141413] text-white hover:bg-[#2B2B29] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
               <Wand2 className="w-3.5 h-3.5" />
-              <span>Buka Studio</span>
+              <span>{studioUser ? 'Buka Studio' : 'Masuk ke Studio'}</span>
             </button>
           </div>
         ) : (
@@ -542,12 +574,24 @@ export default function App() {
                 )}
               </span>
             </button>
+
+            <button
+              type="button"
+              onClick={handleStudioLogout}
+              title="Keluar dari Studio"
+              aria-label="Keluar dari Studio"
+              className="p-1.5 rounded-lg text-[#57544D] hover:text-[#141413] hover:bg-[#141413]/6 transition-colors cursor-pointer"
+            >
+              <LogOut className="w-3.5 h-3.5" />
+            </button>
           </div>
         )}
       </header>
 
       {pageMode === 'overview' ? (
-        <StudioOverview onEnterStudio={() => setPageMode('studio')} />
+        <StudioOverview onEnterStudio={openStudio} />
+      ) : pageMode === 'login' ? (
+        <StudioLogin onSuccess={handleStudioLogin} onBackToOverview={() => setPageMode('overview')} />
       ) : (
         <>
       {/* OCCASION & STUDIO MOOD BAR */}
